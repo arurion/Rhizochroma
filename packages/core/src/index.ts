@@ -6,4 +6,5 @@ export * from './scale';
 export * from './dynamics';
 export * from './spline';
 export * from './outline';
+export * from './fitting';
 export * from './pipeline';

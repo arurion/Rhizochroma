@@ -1,0 +1,187 @@
+import type { PathCommand } from '@rhizochroma/core';
+import { NOTDEF_KEY, glyphNameFor, isUnicodeScalar, parseGlyphKey, type Canvas, type Project } from '@rhizochroma/format';
+import * as otNamespace from 'opentype.js';
+import { strokeOutline } from './svg';
+
+/**
+ * opentype.js 2.0.0 は CommonJS (UMD) と ESM の両方で配布される。Node (CJS 解決) では default にのみ
+ * 名前空間が載るため、どちらでも動くように取り出す。
+ */
+type OpenType = (typeof otNamespace)['default'];
+const ns = otNamespace as unknown as OpenType & { default?: OpenType };
+const ot: OpenType = ns.default ?? ns;
+
+export interface FontMetrics {
+  unitsPerEm: number;
+  ascender: number;
+  descender: number;
+}
+
+export function metricsOf(project: Project): FontMetrics {
+  const upm = Number.isFinite(project.metadata.unitsPerEm) ? Math.round(project.metadata.unitsPerEm) : 1000;
+  return {
+    unitsPerEm: Math.min(Math.max(upm, 16), 16384),
+    ascender: Math.round(project.metadata.ascender),
+    descender: Math.round(project.metadata.descender),
+  };
+}
+
+/**
+ * EM スクエア座標 (0..1000, y 下向き) → フォント座標 (y 上向き、ベースライン基準) (SPEC §4-3):
+ *   x_font = x · upm / 1000,  y_font = ascender − y · upm / 1000
+ */
+export function emToFont(x: number, y: number, m: FontMetrics): { x: number; y: number } {
+  return { x: (x * m.unitsPerEm) / 1000, y: m.ascender - (y * m.unitsPerEm) / 1000 };
+}
+
+function appendOutline(path: InstanceType<OpenType['Path']>, cmds: readonly PathCommand[], m: FontMetrics): void {
+  for (const c of cmds) {
+    switch (c.type) {
+      case 'M': {
+        const p = emToFont(c.x, c.y, m);
+        path.moveTo(p.x, p.y);
+        break;
+      }
+      case 'L': {
+        const p = emToFont(c.x, c.y, m);
+        path.lineTo(p.x, p.y);
+        break;
+      }
+      case 'C': {
+        const a = emToFont(c.cp1x, c.cp1y, m);
+        const b = emToFont(c.cp2x, c.cp2y, m);
+        const p = emToFont(c.x, c.y, m);
+        path.curveTo(a.x, a.y, b.x, b.y, p.x, p.y);
+        break;
+      }
+      case 'Z':
+        path.close();
+        break;
+    }
+  }
+}
+
+/** 表示中ストロークの輪郭を、フォント座標のひとつの Path にまとめる (重なりは nonzero で和集合になる)。 */
+export function canvasToFontPath(canvas: Canvas, m: FontMetrics): InstanceType<OpenType['Path']> {
+  const path = new ot.Path();
+  for (const s of canvas.strokes) if (s.visible) appendOutline(path, strokeOutline(s), m);
+  return path;
+}
+
+export function hasVisibleStrokes(canvas: Canvas | undefined): boolean {
+  return canvas !== undefined && canvas.strokes.some((s) => s.visible);
+}
+
+/** 未描画の .notdef 用の標準グリフ: 枠 (外側 CCW + 内側 CW の穴)。 */
+export function defaultNotdefPath(m: FontMetrics, advance: number): InstanceType<OpenType['Path']> {
+  const path = new ot.Path();
+  const l = Math.round(advance * 0.1);
+  const r = Math.round(advance * 0.9);
+  const b = 0;
+  const t = m.ascender;
+  const w = Math.max(1, Math.round(m.unitsPerEm * 0.05));
+  path.moveTo(l, b);
+  path.lineTo(r, b);
+  path.lineTo(r, t);
+  path.lineTo(l, t);
+  path.close();
+  path.moveTo(l + w, b + w);
+  path.lineTo(l + w, t - w);
+  path.lineTo(r - w, t - w);
+  path.lineTo(r - w, b + w);
+  path.close();
+  return path;
+}
+
+const VALID_GLYPH_NAME = /^[A-Za-z_][A-Za-z0-9_.]{0,62}$/;
+
+export interface FontBuildOptions {
+  familyName?: string;
+  styleName?: string;
+  /** ストロークが無い文字も (空のグリフとして) 含める。既定 false */
+  includeEmpty?: boolean;
+}
+
+export interface BuiltFont {
+  font: InstanceType<OpenType['Font']>;
+  /** フォントに含めた Unicode スカラ値 (昇順) */
+  codePoints: number[];
+  /** 含めなかったキャンバスとその理由 */
+  skipped: { key: string; reason: 'no-strokes' | 'invalid-key' }[];
+}
+
+/**
+ * プロジェクトから OpenType フォントを組み立てる。
+ * - インデックス 0 は必ず `.notdef` (手書き済みならそれ、未描画なら標準の枠)。
+ * - 文字は Unicode スカラ値の昇順。非 BMP (U+10000 以降) があれば opentype.js が cmap format 12 を出力する。
+ * - グリフ名が不正・重複する場合は `uniXXXX` / `uXXXXX` に置き換える。
+ */
+export function buildFont(project: Project, opts: FontBuildOptions = {}): BuiltFont {
+  const m = metricsOf(project);
+  const scale = m.unitsPerEm / 1000;
+  const glyphs: InstanceType<OpenType['Glyph']>[] = [];
+  const skipped: BuiltFont['skipped'] = [];
+
+  const notdefCanvas = project.canvases[NOTDEF_KEY];
+  const notdefAdvance = Math.round((notdefCanvas?.advanceWidth ?? 1000) * scale);
+  glyphs.push(
+    new ot.Glyph({
+      name: '.notdef',
+      advanceWidth: notdefAdvance,
+      path: hasVisibleStrokes(notdefCanvas) ? canvasToFontPath(notdefCanvas!, m) : defaultNotdefPath(m, notdefAdvance),
+    }),
+  );
+
+  const entries: { cp: number; canvas: Canvas }[] = [];
+  for (const [key, canvas] of Object.entries(project.canvases)) {
+    if (key === NOTDEF_KEY) continue;
+    const cp = parseGlyphKey(key);
+    if (cp === null || !isUnicodeScalar(cp)) {
+      skipped.push({ key, reason: 'invalid-key' });
+      continue;
+    }
+    if (!opts.includeEmpty && !hasVisibleStrokes(canvas)) {
+      skipped.push({ key, reason: 'no-strokes' });
+      continue;
+    }
+    entries.push({ cp, canvas });
+  }
+  entries.sort((a, b) => a.cp - b.cp);
+
+  const used = new Set<string>(['.notdef']);
+  const codePoints: number[] = [];
+  for (const { cp, canvas } of entries) {
+    let name = canvas.glyphName;
+    if (!VALID_GLYPH_NAME.test(name) || used.has(name)) name = glyphNameFor(cp);
+    used.add(name);
+    glyphs.push(
+      new ot.Glyph({
+        name,
+        unicode: cp,
+        advanceWidth: Math.round(canvas.advanceWidth * scale),
+        path: canvasToFontPath(canvas, m),
+      }),
+    );
+    codePoints.push(cp);
+  }
+
+  const font = new ot.Font({
+    familyName: opts.familyName ?? (project.metadata.title.trim() || 'Rhizochroma Font'),
+    styleName: opts.styleName ?? 'Regular',
+    unitsPerEm: m.unitsPerEm,
+    ascender: m.ascender,
+    descender: m.descender,
+    glyphs,
+  });
+  return { font, codePoints, skipped };
+}
+
+/** .otf (OpenType) のバイト列。 */
+export function buildFontBuffer(project: Project, opts: FontBuildOptions = {}): ArrayBuffer {
+  return buildFont(project, opts).font.toArrayBuffer();
+}
+
+/** 書き出したバイト列を opentype.js で読み戻す (検証・プレビュー用)。 */
+export function parseFontBuffer(buffer: ArrayBuffer): InstanceType<OpenType['Font']> {
+  return ot.parse(buffer);
+}

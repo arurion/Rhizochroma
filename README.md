@@ -34,7 +34,7 @@ Rhizochroma は、**手書きフォント制作**を主軸に、イラストの�
 ```text
 packages/core      依存ゼロの純粋な輪郭計算エンジン (ブラウザ/Node 非依存)
 packages/format    非破壊プロジェクトデータ・履歴管理・ペンプリセット
-packages/exporter  Canvas2D / SVG / opentype.js 出力        (Step 3)
+packages/exporter  Canvas2D / SVG / OpenType (.otf) 出力
 apps/studio        Vite + TypeScript の Web スタジオ        (Step 4)
 ```
 
@@ -43,8 +43,8 @@ apps/studio        Vite + TypeScript の Web スタジオ        (Step 4)
 | Step | 内容 | 状態 |
 | --- | --- | --- |
 | 1 | モノレポ土台 + `core`: 入力フィルタ / ダイナミクス / Catmull-Rom 共線ガード / 閉パス輪郭 | 完了 |
-| 2 | `core` の確定調整 (実機の描き心地反映、px 基準) + `format`: Unicode / スキーマ / 書き順保持ストア / 位置復元 Undo / ペンプリセット保存 | 実装済み (PR) |
-| 3 | `exporter` (SVG, opentype.js, cmap format 12) + `core/fitting` | 未着手 |
+| 2 | `core` の確定調整 (実機の描き心地反映、px 基準) + `format`: Unicode / スキーマ / 書き順保持ストア / 位置復元 Undo / ペンプリセット保存 | 完了 |
+| 3 | `core/fitting` (Schneider) + `exporter` (SVG, Canvas2D, OpenType・非BMP の cmap format 12) | 実装済み (PR) |
 | 4 | `studio`: Tinted Glass 方針の UI | 未着手 |
 | 5 | 拡張 (`sketchEdit` / `weightMorph` / `hinting`) | 未着手 |
 

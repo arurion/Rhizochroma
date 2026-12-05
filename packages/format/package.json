@@ -9,5 +9,8 @@
   "sideEffects": false,
   "dependencies": {
     "@rhizochroma/core": "*"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit"
   }
 }

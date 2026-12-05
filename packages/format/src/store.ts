@@ -104,7 +104,7 @@ export class ProjectStore {
       preset: input.preset,
       options,
       rawPoints,
-      cachedOutline: buildStrokeOutline(rawPoints, options, { final: true }),
+      cachedOutline: buildStrokeOutline(rawPoints, options, { final: true, simplify: true }),
     };
     const at = Math.min(Math.max(Math.trunc(index ?? strokes.length), 0), strokes.length);
     this.#project = { ...this.#project, nextStrokeId: stroke.id + 1 };
@@ -134,12 +134,12 @@ export class ProjectStore {
     const before: RebuildState = {
       preset: cur.preset,
       options: cur.options,
-      cachedOutline: cur.cachedOutline ?? buildStrokeOutline(cur.rawPoints, cur.options, { final: true }),
+      cachedOutline: cur.cachedOutline ?? buildStrokeOutline(cur.rawPoints, cur.options, { final: true, simplify: true }),
     };
     const after: RebuildState = {
       preset: patch.preset ?? cur.preset,
       options,
-      cachedOutline: buildStrokeOutline(cur.rawPoints, options, { final: true }),
+      cachedOutline: buildStrokeOutline(cur.rawPoints, options, { final: true, simplify: true }),
     };
     this.#applyState(key, id, after);
     this.#commit({ kind: 'update', key, id, before, after }, 'updateStroke');
@@ -175,7 +175,7 @@ export class ProjectStore {
         ...c,
         strokes: c.strokes.map((s) => {
           count++;
-          return { ...s, cachedOutline: buildStrokeOutline(s.rawPoints, s.options, { final: true }) };
+          return { ...s, cachedOutline: buildStrokeOutline(s.rawPoints, s.options, { final: true, simplify: true }) };
         }),
       };
     }
