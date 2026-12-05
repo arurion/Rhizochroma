@@ -3,13 +3,13 @@
 > 別セッションへ引き継ぐときは、まずこのファイルと `SPEC.md` を読むこと。
 > **作業のたびに「現在の状態」「次にやること」「決定事項」を更新してコミットする。**
 
-最終更新: Step 3 実装完了 (PR → CI 確認後にマージ)。次は Step 4
+最終更新: Step 3 完了・マージ済み (PR #3)。次は Step 4
 
 ## 現在の状態
 
 - **Step 1 完了・マージ済み** (PR #1): モノレポ土台、CI、README、`packages/core` の初版。
 - **Step 2 完了・マージ済み** (PR #2): `core` の実機確定調整 + `packages/format` (unicode / store / presets / schema / serializer)。
-- **Step 3 (ブランチ `step3/exporter-and-fitting`)**: 実装完了。
+- **Step 3 完了・マージ済み** (PR #3、ブランチ `step3/exporter-and-fitting`)。
   - `core/fitting.ts`: Schneider 三次ベジェフィッティング (`fitClosedPolygon` / `simplifyOutline`)。`buildStrokeOutline(..., { simplify: true })` で接続。
   - `packages/exporter` 新設: `svg.ts` / `canvas2d.ts` / `opentype.ts`。
   - `ProjectStore` の `cachedOutline` は常に簡略化済み (`final: true, simplify: true`)。
