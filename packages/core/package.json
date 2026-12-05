@@ -6,5 +6,8 @@
   "description": "Dependency-free pure vector outline engine (no DOM / no Node APIs).",
   "main": "./src/index.ts",
   "types": "./src/index.ts",
-  "sideEffects": false
+  "sideEffects": false,
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  }
 }

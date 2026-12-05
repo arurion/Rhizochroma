@@ -1,0 +1,18 @@
+{
+  "name": "@rhizochroma/exporter",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "SVG, Canvas2D and OpenType font export.",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "sideEffects": false,
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@rhizochroma/core": "*",
+    "@rhizochroma/format": "*",
+    "opentype.js": "2.0.0"
+  }
+}

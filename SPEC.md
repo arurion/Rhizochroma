@@ -121,6 +121,8 @@ Rhizochroma/
 ### 2.4 パス簡略化：Schneider 三次ベジェフィッティング (`fitting.ts`)
 * **出典**: Philip J. Schneider, *"An Algorithm for Automatically Fitting Digitized Curves"* (Graphics Gems, 1990 / Public Domain)
 * 左右輪郭の細密なポリゴン点列に対し、コーナー（折れ目・トメ角）を検出しつつ、最小二乗法と Newton-Raphson 反復によるコード長パラメータ化を用いて、誤差許容値 `simplifyTolerance` 内に収まる**最小点数の三次ベジェ曲線列（`M`, `C`, `L`, `Z`）**へ自動変換する。
+* **実装メモ**: 閉じた輪郭を折れ線に展開 → 折れ角 55° 以上をコーナーとして区切る（コーナーが 0/1 個なら滑らかな区切りを補う）→ 区間ごとに Schneider 法 → 直線に近い区間（制御点のずれが許容誤差の 10% 以下）は `L` にする。`simplifyTolerance` は **EM 単位**。
+* **適用タイミング**: 確定ストロークの `cachedOutline` にのみ適用する（`buildStrokeOutline(..., { simplify: true })`。`ProjectStore` は常にこれで構築する）。描画中プレビューには適用しない。実測でコマンド数は約 80% 減り、最大誤差は許容値以内（全4モデルのランダム入力）。
 
 ---
 
@@ -256,6 +258,7 @@ Rhizochroma/
    * EMスクエア座標 $(x, y) \in [0, 1000]^2$ をフォント座標系（Y上向き、ベースライン基準）へ変換：
      $$x_{\text{font}} = x \cdot \frac{\text{unitsPerEm}}{1000}, \quad y_{\text{font}} = \text{ascender} - y \cdot \frac{\text{unitsPerEm}}{1000}$$
    * **非BMP文字（`unicode > 0xFFFF`）対応（`cmap format 12` 保証）**:
+     * **採用版: `opentype.js` 2.0.0（厳密固定、MIT、依存なし）**。2.0.0 と 1.3.4 の両方で、BMP 用 format 4 と非 BMP 用 format 12（platform 3 / encoding 10）が出力され `U+20BB7` を読み戻せることを実測した。2.0.0 を選んだ理由は、SPEC の「v2.0+」に合致、現行の最新版、実行時の余計なログ出力がない、ため（1.3.4 は変換のたびに `console.log` する）。型定義は同梱されないため、使う範囲だけを `opentype.js.d.ts` で宣言している。
      * `opentype.js`（v2.0+ 等、`cmap format 12` 対応版）を使用し、非BMP文字が含まれる場合に 32-bit `cmap` サブテーブルが正しく構築され、ブラウザの `FontFace` API 等で再読込して `.notdef` にフォールバックしないことをテストで検証する。
 
 ---

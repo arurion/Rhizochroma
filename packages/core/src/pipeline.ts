@@ -1,9 +1,15 @@
 import { computeWidths, type ComputeWidthsOptions } from './dynamics';
 import { filterPoints } from './filter';
+import { simplifyOutline } from './fitting';
 import { buildOutline } from './outline';
 import { inputScale, screenWidthToEm } from './scale';
 import { sampleCenterline } from './spline';
 import type { PathCommand, RawPoint, StrokeOptions } from './types';
+
+export interface BuildOutlineOptions extends ComputeWidthsOptions {
+  /** true で確定後の輪郭を最小点数に簡略化する (既定 false) */
+  simplify?: boolean;
+}
 
 /**
  * rawPoints + options → 閉じた輪郭。非破壊リビルドの入口 (SPEC §0-3)。
@@ -14,12 +20,13 @@ import type { PathCommand, RawPoint, StrokeOptions } from './types';
  *
  * 純関数で、入力は変更しない。生入力が空なら [] (描くべき輪郭がない)。
  * `final: false` は描画中プレビュー (Rococo の終端抜きを掛けない)。
- * simplifyTolerance による最小点数化は Step 3 の fitting.ts で後段に追加する。
+ * `simplify: true` で、最後に Schneider フィッティング (許容誤差 options.simplifyTolerance [EM]) で
+ * 最小点数の M/L/C/Z へ簡略化する (確定ストロークの cachedOutline 用。プレビューでは使わない)。
  */
 export function buildStrokeOutline(
   raw: readonly RawPoint[],
   options: StrokeOptions,
-  opts: ComputeWidthsOptions = {},
+  opts: BuildOutlineOptions = {},
 ): PathCommand[] {
   const s = inputScale(options.canvasPx);
   const px = raw.map((p) => ({ ...p, x: p.x * s, y: p.y * s }));
@@ -29,5 +36,6 @@ export function buildStrokeOutline(
   const centerEm = filtered.map((p) => ({ x: p.x / s, y: p.y / s }));
   const widthsEm = widthsPx.map((w) => screenWidthToEm(w, options.canvasPx));
   const centerline = sampleCenterline(centerEm, widthsEm);
-  return buildOutline(centerline.points, centerline.widths);
+  const outline = buildOutline(centerline.points, centerline.widths);
+  return opts.simplify ? simplifyOutline(outline, options.simplifyTolerance) : outline;
 }

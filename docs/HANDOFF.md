@@ -3,28 +3,29 @@
 > 別セッションへ引き継ぐときは、まずこのファイルと `SPEC.md` を読むこと。
 > **作業のたびに「現在の状態」「次にやること」「決定事項」を更新してコミットする。**
 
-最終更新: Step 2 完了・マージ済み (PR #2)。次は Step 3
+最終更新: Step 3 実装完了 (PR → CI 確認後にマージ)。次は Step 4
 
 ## 現在の状態
 
 - **Step 1 完了・マージ済み** (PR #1): モノレポ土台、CI、README、`packages/core` の初版。
-- **Step 2 完了・マージ済み** (PR #2、ブランチ `step2/format-and-core-tuning`)。
-  - `packages/core` を実機テストで確定した仕様へ調整 (px 基準、4 モデルの確定式・係数、Rococo の終端抜き)
-  - `packages/format` 新設: `unicode` / `strokeList` / `store` / `presets` / `presetStorage` / `schema` / `serializer`
-  - `SPEC.md` 更新 (§2.1 / §2.2 / §3.2 / §3.4 新設 / §5.3 新設 / §6.2 追記 / 文字数 179→173 の訂正)
-- テスト: `npm run check` (型チェック + vitest 111 件)。CI も同じコマンド。
+- **Step 2 完了・マージ済み** (PR #2): `core` の実機確定調整 + `packages/format` (unicode / store / presets / schema / serializer)。
+- **Step 3 (ブランチ `step3/exporter-and-fitting`)**: 実装完了。
+  - `core/fitting.ts`: Schneider 三次ベジェフィッティング (`fitClosedPolygon` / `simplifyOutline`)。`buildStrokeOutline(..., { simplify: true })` で接続。
+  - `packages/exporter` 新設: `svg.ts` / `canvas2d.ts` / `opentype.ts`。
+  - `ProjectStore` の `cachedOutline` は常に簡略化済み (`final: true, simplify: true`)。
+- テスト: `npm run check` (型チェック + vitest 148 件)。CI も同じコマンド。`typecheck` は各 workspace の `typecheck` スクリプトを呼ぶ形に変更した (新パッケージを足したら package.json に `typecheck` を書くだけでよい)。
 
-## 次にやること (Step 3: `packages/exporter` + `core/fitting`)
+## 次にやること (Step 4: `apps/studio`)
 
-1. `core/fitting.ts`: Schneider 三次ベジェフィッティング (SPEC §2.4)。`simplifyTolerance` は **EM 単位**。コーナー検出、Newton-Raphson 再パラメータ化。閉パス (M…Z) を保つこと。
-2. `core/pipeline.ts` の末尾に fitting を接続 (最小点数化)。`cachedOutline` の形式は不変 (`M`/`L`/`C`/`Z`)。
-3. `exporter/svg.ts`, `canvas2d.ts` (SPEC §4)。
-4. `exporter/opentype.ts`:
-   - **opentype.js は、非 BMP (U+10000 以降) の `cmap format 12` 出力が通るバージョンを選ぶこと (ユーザー指示)。**
-   - **ビルド → 再読込の単体テストで検証すること**: 例えば `U+20BB7` (𠮷) を含むフォントを `toArrayBuffer()` で出力し、`opentype.parse()` で読み戻して `charToGlyph('𠮷')` が `.notdef` でないこと、cmap に format 12 サブテーブルがあること、`U+3042` (BMP) と共存することを確認する。複数バージョンを試して通るものを固定 (exact pin) し、選定結果と理由をここに追記する。
-   - `.notdef` は未描画なら標準の矩形を自動生成、描画済みなら手書きを使う (SPEC §3.1)。
-   - キャンバスの EM 座標は y 下向き。フォントは y 上向きなので反転に注意。
-5. その後 Step 4 (studio)。
+詳細は SPEC §5。以下は実装順の提案。
+
+1. **土台**: `apps/studio` を Vite + TypeScript で新設 (`package.json` に `typecheck` / `build` / `dev` を用意、`@rhizochroma/*` を依存に)。**GitHub Pages へのプレビュー公開ワークフローを最初に入れる** (`.github/workflows/pages.yml`、`actions/deploy-pages`)。ユーザーは Android 端末のみなので、**実機で触れることが最優先**。ビルドは CI で完結させる。Vite の `base` はリポジトリ名 (`/Rhizochroma/`) にする。
+2. **描画ループ**: `LayeredCanvas` (exporter) で 2 層キャンバス。Pointer Events (`getCoalescedEvents`)、`touch-action: none`、`setPointerCapture`。描画中は `buildStrokeOutline(raw, options, { final: false })` を preview 層へ、離したら `store.addStroke` (確定、Rococo の終端抜きと簡略化が掛かる)。**`canvasPx` (キャンバス一辺の CSS px) を必ず `presetToStrokeOptions` に渡す**。`rawPoints` は EM 座標 (0..1000) へ変換して保存する。
+3. **ペン設定 UI** (SPEC §5.3): 作業パネルは「プリセット選択 (標準 + マイプリセット)・太さ・手ブレ補正」のみ。詳細係数と「プリセット保存/上書き/削除」は設定モーダルへ (`MODEL_PARAM_KEYS` / `DYNAMICS_RANGES` でスライダーを生成)。永続化は `loadPresetLibrary(localStorage)` / `savePresetLibrary`。
+4. **グリフ一覧・書き順リスト・Undo/Redo・自動保存** (`Autosaver` + `createIndexedDbBackend`)。IndexedDB は **Android Chrome 実機で要確認**。
+5. **書き出し**: SVG / `.otf` (`buildFontBuffer`) のダウンロード。**ブラウザの `FontFace` API で `.otf` を読み戻して、非BMP文字が `.notdef` にならないことを実機で確認する** (SPEC §4。Node の単体テストでは opentype.js と fontTools での検証までしか済んでいない)。
+6. デザインは `tinted-glass-ui-philosophy` スキルと SPEC §5.1 の調整弁に従う。Unicode 絵文字は使わない (インライン SVG)。
+7. その後 Step 5 (`sketchEdit` / `weightMorph` / `hinting`、SPEC §3.3)。
 
 ## 設計上の決定・仮定
 
@@ -48,7 +49,19 @@
 - 検証 (`validateProject`) は、構造の誤りは errors、補正できるもの (`.notdef` 欠落、`nextStrokeId` 不足、閉じていない `cachedOutline`、`mode` の食い違い、`dynamics` の欠落/範囲外) は warnings で直して通す。
 - **ペンプリセット**: 標準 4 種 = ID 1〜4 (Velvet, Rococo, Meteor, Cobalt)、カスタム ID ≥ 1000。名前は NFC 正規化・前後空白除去・1〜40 文字・大文字小文字無視で一意。保存キー `rhizochroma.penPresets.v1` (`{version:1, presets}`)、カスタムのみ保存。読み込みは例外を出さず標準 4 種にフォールバック。取り込み (`mergeImportedPresets`) は冪等 (同じ係数で同名、または自動改名された名前は追加しない)。
 - 自動保存は `Autosaver` (debounce・直列化・失敗は `onError`) と `createIndexedDbBackend` (ブラウザ専用の薄い層、Node のテスト対象外)。**IndexedDB バックエンドは実機未検証** (Step 4 で Android Chrome 上で確認すること)。
-- パッケージ管理は npm workspaces。`packages/format` は DOM 型 (IndexedDB) のため `lib: ["ES2022", "DOM"]`。
+- パッケージ管理は npm workspaces。`packages/format` は DOM 型 (IndexedDB) のため `lib: ["ES2022", "DOM"]`。`packages/exporter` も `format` のソースを型チェックするので同じく DOM を入れている。
+
+### fitting / exporter (Step 3)
+- **fitting**: 閉じた輪郭を折れ線へ展開 → 折れ角 55° 以上をコーナーとして区切る (0/1 個のときは滑らかな区切りを補う。始点と終点が一致する退化を避けるため) → 区間ごとに Schneider (最大 4 回の再パラメータ化、誤差は二乗距離で比較) → 制御点のずれが許容誤差の 10% 以下なら `L`。`simplifyTolerance` は EM 単位 (既定 0.8)。実測: コマンド数は約 16〜21% に減り、最大誤差 0.799 EM (許容 0.8 以内)。
+- **simplify は確定時のみ**。`buildStrokeOutline` の既定は `simplify: false` (プレビュー用)。既存プロジェクトの `cachedOutline` を新方式へ更新するには `store.rebuildAllOutlines()`。
+- **opentype.js は `2.0.0` を厳密固定**。選定: 2.0.0 と 1.3.4 の両方で cmap format 4 + format 12 (3,10) が出て `U+20BB7` を読み戻せた。2.0.0 を採用 (SPEC の v2.0+、最新、`console.log` ノイズなし)。型定義は同梱されないので `packages/exporter/src/opentype.js.d.ts` に使う範囲だけ宣言。CommonJS/ESM の取り出し差 (`default` の有無) は `opentype.ts` 冒頭で吸収。
+- **非BMP の検証 (3 通り)**: ① opentype.js で読み戻して `charToGlyph` が `.notdef` にならない (U+3042, U+20BB7, U+1F600, U+FFFF, U+10000, U+10FFFF)、② **cmap のバイト列を自前でパースして format 12 の全グループを展開**し、opentype.js と同じグリフを指す、③ 一度だけ fontTools (Python) でも読んで同じ結果を確認 (リポジトリのテストには入れていない)。
+- **座標変換** (SPEC §4-3): `x = x·upm/1000`, `y = ascender − y·upm/1000`。上下反転しても全ストロークが同じ向き (反時計回り) になり、nonzero で重なりが和集合になる (テストで符号を確認)。
+- **`.notdef`**: インデックス 0。手書きストロークがあればそれを、無ければ標準の枠 (外側 + 内側の穴) を生成。
+- **グリフ名**: 不正 (`/^[A-Za-z_][A-Za-z0-9_.]{0,62}$/` に合わない) または重複なら `uniXXXX` / `uXXXXX` に置換。**ストロークの無い文字は既定で含めない** (`includeEmpty` で空グリフとして含める)。非表示ストロークは含めない。文字は Unicode 昇順。
+- フォントは CFF (`OTTO`) の `.otf`。`unitsPerEm` は 16..16384 の整数に丸める。出力座標は整数に丸められるため、幾何の比較テストは ±1.5 (フィッティング許容 0.8 + 丸め) で行っている。
+- **SVG**: EM スクエアの `viewBox="0 0 1000 1000"`、ストロークごとに 1 つの `<path>`。色は `#hex` か英字の色名のみ通し、それ以外は黒 (属性への注入防止)。`cachedOutline` が無ければ確定モードで再構築。
+- **Canvas2D** (`LayeredCanvas`): DOM 非依存の最小インターフェース (`CanvasLike` / `Ctx2DLike`) で、テストは記録型の偽コンテキストで行う。描画中は preview 層だけ、確定層はストローク/ホバー変更時だけ再描画。バッファ一辺は `computeBufferSize` で DPR 上限 3・最大面積 8,388,608 px² にクランプ (SPEC §5.2)。
 
 ### SPEC / Lean
 - **「179文字」は誤記 → 173 文字に訂正済み** (アナグラム詩と文字構成が完全一致することを実測で確認)。
