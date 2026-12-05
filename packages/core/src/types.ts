@@ -1,6 +1,10 @@
 /** EM スクエアの論理座標系の一辺 (SPEC §3.2: 0..1000)。 */
 export const EM_SIZE = 1000;
 
+/** 線幅の下限・上限 (実ピクセル = 入力時の CSS px)。Lean 定理3/16 の lo, hi に対応。 */
+export const MIN_WIDTH_PX = 0.5;
+export const MAX_WIDTH_PX = 50;
+
 export interface Point {
   x: number;
   y: number;
@@ -20,51 +24,71 @@ export interface RawPoint extends Point {
 /** Lean: DynamicsMode (brush | pen | uniform) */
 export type DynamicsMode = 'brush' | 'pen' | 'uniform';
 
-/** アナグラム詩に由来する 4 プリセット (SPEC §2.2)。 */
-export type PresetName = 'Velvet' | 'Meteor' | 'Rococo' | 'Cobalt';
+/** アナグラム詩に由来する 4 標準プリセット (SPEC §2.2)。 */
+export type PresetName = 'Velvet' | 'Rococo' | 'Meteor' | 'Cobalt';
 
-export const PRESET_NAMES: readonly PresetName[] = ['Velvet', 'Meteor', 'Rococo', 'Cobalt'];
+/** ダイナミクスの計算モデル。標準プリセット名と同じ 4 種。カスタムプリセットもどれかを土台にする。 */
+export type PenModel = PresetName;
 
-/**
- * プリセット → 保存形式上の mode。
- * Lean の DynamicsMode は 3 値しかないため、Rococo は brush 系 (入り抜きあり) として扱う。
- */
-export const PRESET_MODE: Readonly<Record<PresetName, DynamicsMode>> = {
+export const PRESET_NAMES: readonly PresetName[] = ['Velvet', 'Rococo', 'Meteor', 'Cobalt'];
+
+/** モデル → 保存形式上の mode。Rococo は Velvet と同じ brush 系。 */
+export const MODEL_MODE: Readonly<Record<PenModel, DynamicsMode>> = {
   Velvet: 'brush',
   Rococo: 'brush',
   Meteor: 'pen',
   Cobalt: 'uniform',
 };
 
+/**
+ * ダイナミクスの詳細係数 (SPEC §2.2)。速度の単位はすべて「入力時の CSS px / 秒」。
+ * どのモデルでも全項目を保持し、使わない項目は無視される (使う項目は MODEL_PARAM_KEYS)。
+ */
+export interface DynamicsParams {
+  /** 速度の基準 [px/s]。r = clamp(v / speedRef, 0, 1) */
+  speedRef: number;
+  /** 描き始めの係数 α0 を決める初速 [px/s] (r0 = initialSpeed / speedRef) */
+  initialSpeed: number;
+  /** Velvet / Rococo: 最小倍率 */
+  minMult: number;
+  /** Velvet / Rococo: 余弦の振れ幅倍率 */
+  swingMult: number;
+  /** Meteor: べき指数 (c = r^exponent) */
+  exponent: number;
+  /** Meteor: 増幅倍率 */
+  gainMult: number;
+  /** Meteor: 最低幅の比率 (baseWidth × floorRatio) */
+  floorRatio: number;
+  /** Rococo: 終端抜きの長さ = 全長 × taperRatio (ただし taperMaxPx 以下) */
+  taperRatio: number;
+  /** Rococo: 終端抜きの最大長 [px] */
+  taperMaxPx: number;
+  /** Rococo: 先端の幅 [px] */
+  tipMinWidth: number;
+  /** Rococo: この速度 [px/s] 以上で払ったときだけ終端を抜く (低速のトメは丸く残す) */
+  taperSpeedGate: number;
+}
+
 export interface StrokeOptions {
   mode: DynamicsMode;
+  model: PenModel;
+  /** 太さ [px] (入力時の CSS px 基準) */
   baseWidth: number;
   /** 手ブレ補正の移動平均窓 N (1..20) */
   smoothing: number;
-  /** 最小移動距離 (EM 論理単位) */
+  /** 最小移動距離 [px] */
   minDist: number;
-  /** 始点テーパー長 (ストローク全長に対する割合 0..1) */
-  startTaper: number;
-  /** 終点テーパー長 (ストローク全長に対する割合 0..1) */
-  endTaper: number;
-  /** Schneider フィッティング許容誤差 (Step 3 で使用) */
-  simplifyTolerance: number;
   /**
-   * 筆圧の効き具合 0..1 (省略時 0.6)。筆圧が実際に変動しているストロークにのみ作用する。
-   * 保存形式への後方互換な任意拡張。
+   * 描いた時点のキャンバス一辺の CSS px。速度・間引き・幅は px 空間で評価し、EM へ変換する
+   * (inputScale = canvasPx / EM_SIZE)。既定 1000 (= px と EM が 1:1)。
    */
+  canvasPx: number;
+  /** Schneider フィッティング許容誤差 [EM 単位] (Step 3 で使用) */
+  simplifyTolerance: number;
+  dynamics: DynamicsParams;
+  /** 筆圧の効き具合 0..1 (省略時 0.6)。筆圧が実際に変動しているストロークにのみ作用する。 */
   pressureSensitivity?: number;
 }
-
-export const DEFAULT_STROKE_OPTIONS: Readonly<StrokeOptions> = {
-  mode: 'brush',
-  baseWidth: 36,
-  smoothing: 4,
-  minDist: 1.0,
-  startTaper: 0.15,
-  endTaper: 0.4,
-  simplifyTolerance: 0.8,
-};
 
 /** SPEC §3.2 の cachedOutline と同形。Lean の PathCmd に対応。 */
 export type PathCommand =

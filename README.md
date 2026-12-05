@@ -22,16 +22,18 @@ Rhizochroma は、**手書きフォント制作**を主軸に、イラストの�
 
 | プリセット | 性格 |
 | --- | --- |
-| **Velvet** | 筆ペン的。遅いと太く、速いと細い。始点・終点テーパー付き |
-| **Meteor** | G ペン的。速いと太い。減衰は即応、増加は緩やか |
-| **Rococo** | 停止溜め(Dwell)と、強めの入り・抜き |
-| **Cobalt** | 一定幅 (均一線) |
+| **Velvet** | 筆ペン的 (Brush)。遅いと太く、速いと細い。余弦 EWMA による自然な丸め抜き |
+| **Rococo** | 尖り抜き Brush。Velvet の幅に、速く払ったときだけ効く終端抜きを加える (確定時に適用) |
+| **Meteor** | G ペン的 (Pen)。速いと太い。減衰は即応、増加は緩やかな非対称べき乗 EWMA |
+| **Cobalt** | 鉛筆・製図的 (Pencil)。一定幅 |
+
+標準の 4 プリセットは削除・上書きできません。詳細な係数を編集して、名前を付けた**カスタムペンプリセット**として保存・上書き・削除・呼び出しできます(LocalStorage に保存し、プロジェクトファイルへの同梱にも対応)。係数は実機 (Android) の描き心地テストで確定した値です。速度や最小距離は画面の実ピクセル基準で評価するため、縮小表示でも描き心地が変わりません。
 
 ## リポジトリ構成
 
 ```text
 packages/core      依存ゼロの純粋な輪郭計算エンジン (ブラウザ/Node 非依存)
-packages/format    非破壊プロジェクトデータ・履歴管理      (Step 2)
+packages/format    非破壊プロジェクトデータ・履歴管理・ペンプリセット
 packages/exporter  Canvas2D / SVG / opentype.js 出力        (Step 3)
 apps/studio        Vite + TypeScript の Web スタジオ        (Step 4)
 ```
@@ -40,8 +42,8 @@ apps/studio        Vite + TypeScript の Web スタジオ        (Step 4)
 
 | Step | 内容 | 状態 |
 | --- | --- | --- |
-| 1 | モノレポ土台 + `core`: 入力フィルタ / ダイナミクス / Catmull-Rom 共線ガード / 閉パス輪郭 | 実装済み (PR) |
-| 2 | `format`: Unicode / スキーマ / 書き順保持ストア / 位置復元 Undo | 未着手 |
+| 1 | モノレポ土台 + `core`: 入力フィルタ / ダイナミクス / Catmull-Rom 共線ガード / 閉パス輪郭 | 完了 |
+| 2 | `core` の確定調整 (実機の描き心地反映、px 基準) + `format`: Unicode / スキーマ / 書き順保持ストア / 位置復元 Undo / ペンプリセット保存 | 実装済み (PR) |
 | 3 | `exporter` (SVG, opentype.js, cmap format 12) + `core/fitting` | 未着手 |
 | 4 | `studio`: Tinted Glass 方針の UI | 未着手 |
 | 5 | 拡張 (`sketchEdit` / `weightMorph` / `hinting`) | 未着手 |

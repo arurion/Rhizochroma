@@ -5,7 +5,7 @@
 * **Repository / Project Name**: **`Rhizochroma`**
 * **Official Full Technical Name**:
   `Reproeuorthoschediemendomonogrammapunctodeletometataxorecalculopanpachymorphosemiautohintoschneiderocubicbezieraptostabilovarikinesimediovelobarodynamotraceabilitizementette`
-* **Anagram Epigraph** *(上記179文字の正式名称の完全アナグラムから生成)*:
+* **Anagram Epigraph** *(上記173文字の正式名称の完全アナグラムから生成)*:
   > *"Rhizochroma: velvet paradox in kaleidoscope mirage, as meteor echoes orbit a deep cobalt catacomb, to illuminate hushed ember, rococo tempo, bronze memory; comet halo and utopian intuition unite a serendipity."*
 
 *(※ `README.md` や UI 内のブラシプリセット名 `Velvet` / `Meteor` / `Rococo` / `Cobalt` 等には、このアナグラム詩に由来する名称を採用する。)*
@@ -34,7 +34,9 @@ Rhizochroma/
 ├── packages/
 │   ├── core/                     # 依存ゼロの純粋ベクター輪郭計算エンジン
 │   │   ├── src/
-│   │   │   ├── types.ts          # Point, StrokeOptions, PathCommand 等
+│   │   │   ├── types.ts          # Point, StrokeOptions, DynamicsParams, PathCommand 等
+│   │   │   ├── options.ts        # 標準プリセットの確定係数・係数の範囲・正規化 (BUILTIN_DEFAULTS 等)
+│   │   │   ├── scale.ts          # 入力 px 空間 → EM 空間の変換 (inputScale / screenWidthToEm)
 │   │   │   ├── filter.ts         # 距離間引き & 可変ウィンドウ移動平均（手ブレ補正）
 │   │   │   ├── dynamics.ts       # 速度・筆圧モデル (Velvet / Meteor / Rococo / Cobalt)
 │   │   │   ├── spline.ts         # Catmull-Rom 補間 & 共線ガード
@@ -47,7 +49,10 @@ Rhizochroma/
 │   │   ├── src/
 │   │   │   ├── unicode.ts        # サロゲートペア対応コードポイント検証・キー生成
 │   │   │   ├── schema.ts         # .rhizo.json スキーマ定義 & バリデーション
+│   │   │   ├── strokeList.ts     # 書き順リストの純関数 (Lean 定理5〜8 の写し)
 │   │   │   ├── store.ts          # 書き順保持配列・ピンポイント削除・Undo/Redo (位置復元)
+│   │   │   ├── presets.ts        # ペンプリセット (標準4種の保護 + カスタム保存/上書き/削除)
+│   │   │   ├── presetStorage.ts  # カスタムプリセットの永続化 (LocalStorage 互換)
 │   │   │   └── serializer.ts     # JSON Export/Import & IndexedDB 自動保存
 │   └── exporter/                 # 各形式への変換出力モジュール
 │       ├── src/
@@ -64,28 +69,45 @@ Rhizochroma/
 ## 2. コア描画パイプライン仕様 (`packages/core`)
 
 ### 2.1 入力フィルタ ＆ 手ブレ補正 (`filter.ts`)
-入力イベント（`PointerEvent` ＋ 可能なら `getCoalescedEvents()`）を正規化する。
+入力イベント（`PointerEvent` ＋ 可能なら `getCoalescedEvents()`）を正規化する。**距離・速度は「入力時の CSS ピクセル（px）」空間で評価する**（§2.2.1）。
 1. **重複イベント除外**: 直前イベントと `(x, y, timestamp)` が完全一致する場合は破棄。
-2. **最小移動距離間引き**: 直前採用点とのユークリッド距離 $\sqrt{\Delta x^2 + \Delta y^2} < d_{\min}$（既定：画面基準 `1.0px`、またはペン時ジッター対策の `1.5〜2.0` 単位）の点を破棄。
-3. **可変ウィンドウ移動平均**: パラメータ `smoothing`（$N \in [1, 20]$）に基づき、直近最大 $N$ 点の $(x, y)$ 平均を算出する（手ブレ補正スライダーとして機能）。
+2. **最小移動距離間引き**: 直前採用点とのユークリッド距離 $\sqrt{\Delta x^2 + \Delta y^2} < d_{\min}$（**既定 `1.0px`**）の点を破棄。
+3. **可変ウィンドウ移動平均**: パラメータ `smoothing`（$N \in [1, 20]$、**既定 3**）に基づき、直近最大 $N$ 点の $(x, y)$ 平均を算出する（手ブレ補正スライダーとして機能）。平滑化で終端が手前に引っ込まないよう、終点だけは採用した最後の生入力点へスナップする。
 
 ### 2.2 ダイナミクス（速度・筆圧）＆ トメ・入り抜きモデル (`dynamics.ts`)
-各点の移動速度 $v = \Delta s / \Delta t$（$\Delta t \le 0$ 時は $v = 0$）および `pressure`（存在時）から、有効線幅 $w \in [w_{\min}, w_{\max}]$（$w_{\min} > 0$ を保証）を算出する。
+各点の移動速度 $v = \Delta s / \Delta t$（**単位は px/秒**、$\Delta t \le 0$ 時は $v = 0$）および `pressure`（存在時）から、有効線幅 $w \in [w_{\min}, w_{\max}] = [0.5, 50]$ px（$w_{\min} > 0$ を保証）を算出する。**実機（Android）の描き心地テストで確定した係数**を以下に示す。
 
-#### プリセット体系（アナグラム詩に基づく4プリセット）
-* **`Velvet`（毛筆・手書き文字向け）**:
-  * 低速で太く、速く払うと細くなる余弦モデル + EWMA平滑化。
-  * $r = \text{clamp}(v / 3000, 0, 1)$, $c = \text{clamp}(2r^3 - 5r^2 + 4r, 0, 1)$
-  * $\alpha_i = \frac{6\alpha_{i-1} + c}{7}$
-  * $w = \text{clamp}(w_{\text{base}} \cdot (0.3 + 1.4 \cdot (0.5 \cos(\alpha_i \pi) + 0.5)), w_{\min}, w_{\max})$
-* **`Meteor`（Gペン・シャープな線画向け）**:
-  * 速く動かすと太くなり、減衰は即応・増加は緩やかな非対称べき乗EWMAモデル。
-  * $r = \text{clamp}(v / 2500, 0, 1)$, $c = r^{1.5}$
-  * 減衰時 ($c < \alpha_{i-1}$): $\alpha_i = 0.5(\alpha_{i-1} + c)$ / 増加時: $\alpha_i = 0.2(4\alpha_{i-1} + c)$
-* **`Rococo`（カリグラフィ・入り抜き強調）**:
-  * 始点テーパー（Start Taper）と終点テーパー（End Taper）、および停止溜め（Dwell）を強調したモデル。
-* **`Cobalt`（製図・均等太さ）**:
-  * 速度に関わらず $w = \text{clamp}(w_{\text{base}}, w_{\min}, w_{\max})$ 固定。
+#### 2.2.1 入力スケール：px 空間で評価し、EM へ変換する（重要）
+縮小表示された EM 空間（0..1000）のまま $\Delta s / \Delta t$ を取ると、モバイル画面では速度が数倍に誇張されて書きづらくなる。そこで:
+* ストロークは `options.canvasPx`（描いた時点のキャンバス一辺の CSS px、既定 1000）を保持する。`inputScale = canvasPx / 1000`。
+* 保存する `rawPoints` は従来どおり EM 座標。リビルド時に `px = EM × inputScale` へ変換し、**最小距離間引き・移動平均・速度・線幅のすべてを px 空間で評価**する。
+* 評価後の中心線は `EM = px / inputScale`、線幅は `w_EM = w_px × 1000 / canvasPx`（`screenWidthToEm`）で EM へ戻してから輪郭を作る（Lean 定理15: 正の幅は消えない）。
+* `canvasPx` はストロークごとに保存されるので、別端末・別画面幅で開いても同じ見た目で再構築できる。
+
+#### 2.2.2 標準プリセット（アナグラム詩に基づく4プリセット）
+共通: 係数 $r = \text{clamp}(v / \text{speedRef}, 0, 1)$。EWMA の初期値 $\alpha_0$ は初速 `initialSpeed`（$r_0 = \text{initialSpeed} / \text{speedRef}$）から求め、先頭点の幅は $\alpha_0$ のまま（先頭点は速度が未定義）。
+
+* **`Velvet`（Brush・毛筆・手書き文字向け / 余弦 EWMA・自然な丸め抜き）**
+  * $c = \text{clamp}(2r^3 - 5r^2 + 4r, 0, 1)$, $\alpha_i = \frac{6\alpha_{i-1} + c}{7}$
+  * $w = \min(50,\ 0.5 + \text{baseWidth} \cdot (\text{minMult} + \text{swingMult} \cdot (0.5\cos(\alpha_i \pi) + 0.5)))$
+  * 余計な強い始点・終点テーパーは掛けない。
+  * 既定: `baseWidth 12`, `smoothing 3`, `speedRef 3000`, `minMult 0.30`, `swingMult 1.40`, `initialSpeed 750`（$\alpha_0 = c(0.25) \approx 0.719$）
+* **`Rococo`（尖り抜き Brush）**
+  * Velvet と同一の余弦 EWMA 幅 + **弧長ベース × 速度連動の終端抜きのみ**を適用する。
+  * 抜く長さ $\text{taperLen} = \min(\text{全長} \times \text{taperRatio},\ \text{taperMaxPx})$。終端付近（末尾数点、または `taperLen` 内。最低でも末尾3点）の**最大速度**が `taperSpeedGate` 以上のときだけ、終端域に入ってから先端へ向けて $g = u^{0.8}$（$u$: 終端域内の進行度 0→1）の強さで `tipMinWidth` へ滑らかに先細りさせる（`rococoTaperWidth`、幅が太くなることはない）。**低速のトメは丸く残す。**
+  * **描画中プレビューでは終端抜きを掛けず、ストローク確定時に適用する**（`buildStrokeOutline(..., { final })`）。
+  * 既定: `baseWidth 12`, `smoothing 3`, `speedRef 3000`, `minMult 0.30`, `swingMult 1.40`, `initialSpeed 750`, `taperRatio 0.32`, `taperMaxPx 55`, `tipMinWidth 0.6`, `taperSpeedGate 420`
+* **`Meteor`（Pen・G ペン・シャープな線画向け / 非対称べき乗 EWMA）**
+  * $c = r^{\text{exponent}}$。減衰時 ($c < \alpha_{i-1}$): $\alpha_i = 0.5(\alpha_{i-1} + c)$ / 増加時: $\alpha_i = 0.2(4\alpha_{i-1} + c)$
+  * $w = \max(0.5 + (1 + \text{baseWidth}) \cdot \text{gainMult} \cdot \alpha_i,\ 0.5 + \text{baseWidth} \cdot \text{floorRatio})$（$[0.5, 50]$ にクランプ）
+  * 既定: `baseWidth 6`, `smoothing 3`, `speedRef 2500`, `exponent 1.50`, `gainMult 1.80`, `floorRatio 0.35`, `initialSpeed 0`
+* **`Cobalt`（Pencil・製図・均等太さ）**
+  * 速度に関わらず $w = \text{clamp}(\text{baseWidth}, 0.5, 50)$ 固定。
+  * 既定: `baseWidth 6`, `smoothing 3`
+
+**筆圧**: 値が2点以上あり実際に変動している（max − min ≥ 0.02）ストロークにのみ、$w \leftarrow w \cdot \text{lerp}(1,\ 0.5 + p,\ \text{sensitivity})$（`pressureSensitivity` 既定 0.6）を掛ける。マウスやタッチの固定値では太さが変わらない。Cobalt は筆圧を無視する。
+
+**詳細係数**（`DynamicsParams`）はすべての標準プリセットで同じ構造で保持し、UI で編集可能な範囲を `DYNAMICS_RANGES`、モデルごとに表示すべき項目を `MODEL_PARAM_KEYS` で定義する（`speedRef` 200–20000、`minMult` 0.02–3、`swingMult` 0–4、`exponent` 0.3–4、`gainMult` 0.1–6、`floorRatio` 0–1.5、`taperRatio` 0–1、`taperMaxPx` 0–300、`tipMinWidth` 0.5–50、`taperSpeedGate` 0–20000、`initialSpeed` 0–20000）。範囲外・非数は既定値/クランプに戻る。
 
 ### 2.3 中心線スプライン ＆ 閉パス輪郭ビルダー (`spline.ts`, `outline.ts`)
 1. **Catmull-Rom スプライン（$t = 0.5$）と共線ガード**:
@@ -119,6 +141,10 @@ Rhizochroma/
 {
   "formatVersion": "1.0.0",
   "projectType": "font", // "font" | "illustration"
+  // 次に割り当てるストローク ID (プロジェクト全体で単調増加。Undo でも ID は再利用されない)
+  "nextStrokeId": 2,
+  // 持ち運び用のカスタムペンプリセット (任意。標準4種は含めない。§3.4)
+  "penPresets": [],
   "metadata": {
     "title": "Untitled Font",
     "createdAt": "2026-12-04T00:00:00Z",
@@ -147,15 +173,21 @@ Rhizochroma/
           "createdAt": 1733300000000,
           "visible": true,
           "color": "#000000",
-          "preset": "Velvet",
+          "preset": "Velvet", // 描いたときに選んだプリセット名 (由来の表示用)
+          // options は自己完結: 後からプリセットを編集・削除しても、このストロークの見た目は変わらない
           "options": {
-            "mode": "brush",
-            "baseWidth": 36,
-            "smoothing": 4,
-            "minDist": 1.0,
-            "startTaper": 0.15,
-            "endTaper": 0.4,
-            "simplifyTolerance": 0.8
+            "mode": "brush", // モデルから決まる (brush | pen | uniform)
+            "model": "Velvet", // Velvet | Rococo | Meteor | Cobalt
+            "baseWidth": 12, // px
+            "smoothing": 3,
+            "minDist": 1.0, // px
+            "canvasPx": 360, // 描いた時点のキャンバス一辺の CSS px (§2.2.1)
+            "simplifyTolerance": 0.8, // EM 単位 (Step 3 のフィッティングで使用)
+            "dynamics": {
+              "speedRef": 3000, "initialSpeed": 750, "minMult": 0.3, "swingMult": 1.4,
+              "exponent": 1.5, "gainMult": 1.8, "floorRatio": 0.35,
+              "taperRatio": 0.32, "taperMaxPx": 55, "tipMinWidth": 0.6, "taperSpeedGate": 420
+            }
           },
           // 非破壊の源泉データ：EMスクエア論理座標 (0..1000) の生入力列
           "rawPoints": [
@@ -198,6 +230,17 @@ Rhizochroma/
 * **技術根拠**: 旧Microsoft特許 `US7564459B2`（2005年出願 / **2026年3月25日 期間満了失効**）
 * **機能仕様**:
   * 三次ベジェ曲線を Loop-Blinn 法で陰関数（$k^3 - lm \le 0$）に変換し、WebGL2 フラグメントシェーダーで直接ラスタライズする。無限拡大プレビュー時でもポリゴン分割なしに完全に滑らかなエッジを描画できる。
+
+### 3.4 ペンプリセット管理 (`presets.ts`, `presetStorage.ts`)
+* **標準4プリセット**（Velvet / Rococo / Meteor / Cobalt、ID 1〜4）は**削除・上書き不可**で保護する。ID を直接指定しても消えない・置換されない（Lean 定理11・13）。
+* **カスタムペンプリセット**: ユーザーが詳細係数を編集し、**名前を付けて保存・上書き・削除・呼び出し**できる。
+  * データ: `{ id (≥1000), name, model, baseWidth, smoothing, dynamics(全係数) }`。`model` は4つの計算モデルのどれかを土台にする。
+  * 名前は前後空白除去・NFC 正規化、1〜40文字。標準名（大文字小文字無視）と既存カスタム名は重複不可。上書きは `overwritePreset`（自分の名前のままなら可）。
+  * ID 一意性は削除・保存のどの操作でも保たれる（Lean 定理12・14）。
+* **永続化**: LocalStorage（キー `rhizochroma.penPresets.v1`、`{ version: 1, presets: [...] }`）。**カスタムのみ保存**し、標準は常にコードから再生成する。保存データが無い・壊れている・版違いでも例外にせず標準4種を返す。容量超過等の保存失敗は `false` を返す。
+* **プロジェクトとの互換**:
+  * ストロークは `options` を自己完結で持つので、プリセットの変更・削除は過去のストロークに影響しない。
+  * `.rhizo.json` のトップレベル `penPresets` へカスタムプリセットを同梱でき（持ち運び用）、取り込み時は同一内容（同じ係数で同名、または衝突回避で自動改名された名前）なら追加せず、ID 衝突は振り直し、名前衝突は「名前 (2)」にする。標準プリセットには触れない。
 
 ---
 
@@ -245,7 +288,16 @@ Rhizochroma/
 
 ---
 
+### 5.3 ペン設定 UI の配置ルール
+* **通常作業時のパネル**には「**プリセット選択**（標準4種 + 保存済みマイプリセット）」「**太さ**」「**手ブレ補正**」のみをシンプルに並べる。
+* **詳細な係数スライダー**（`speedRef`, `minMult`, `swingMult`, `exponent`, `gainMult`, `floorRatio`, `taperRatio`, `taperMaxPx`, `tipMinWidth`, `taperSpeedGate`, `initialSpeed` 等。表示項目は `MODEL_PARAM_KEYS`）と「**現在の設定をプリセットとして保存**」「上書き」「削除」の UI は、**設定画面／詳細設定モーダル側**に置き、作業画面をすっきり保つ。標準プリセットには「削除」「上書き」を出さない。
+* 作業パネルの「太さ」「手ブレ補正」はプリセットの値を一時的に上書きするだけで、プリセット自体は変更しない（保存は詳細設定側から明示的に行う）。
+
+---
+
 ## 6. Lean 4 による設計整合性・不変条件の形式検証 (v4.36.0 検証済み)
+
+### 6.1 基本モデル（定理1〜10）
 
 以下は **Lean 4（純粋 `Init` のみ、外部ライブラリ依存なし、`v4.36.0` にてエラー・警告・`sorry` ゼロで全定理証明完了済み）** の設計検証モデルである。TypeScript 実装は、ここで証明された型契約と不変条件に違反してはならない。
 
@@ -605,4 +657,213 @@ theorem weightDelta_monotone (bw d1 d2 minW maxW : Int) (hd : d1 ≤ d2) (h : mi
 #eval applyWeightDelta 24 (-30) 2 100
 
 end Rhizochroma
+```
+
+### 6.2 追加検証：ペンプリセット管理・入力スケール変換・Rococo 終端抜き（定理11〜16）
+
+**Lean 4 `v4.36.0`・純粋 `Init` のみ・警告ゼロ・`sorry` ゼロで通過済み。** TypeScript 実装と単体テストはこれらを厳守すること。
+
+| 定理 | 内容 | TypeScript 側の対応 |
+| --- | --- | --- |
+| 11 `deletePreset_preserves_builtin` | 任意 ID の削除で標準プリセットは残る | `deletePresetById` |
+| 12 `deletePreset_preserves_uniqueIds` | 削除は ID 一意性を保存 | `deletePresetById` |
+| 13 `upsert_preserves_builtin` | 保存・上書きで標準プリセットは不変 | `upsertCustomPreset` |
+| 14 `upsert_preserves_uniqueIds` | 保存・上書きは ID 一意性を保存 | `upsertCustomPreset` |
+| 15 `screenWidthToEm_pos` | px → EM 変換で 1px 以上の幅は 1 以上のまま（消えない） | `screenWidthToEm` / `screenWidthToEmInt` |
+| 16 `rococoTaper_bounds` | 終端抜きブレンド後の幅は `[tipMin, maxW]` に収まる | `rococoTaperWidth`（`gate`‰ は TS の `strength × 1000`） |
+
+補題: `deletePreset_mem_subset`, `upsert_mem_id_exists`, `div1000_bounds_add`。なお Lean 側の `PenPreset` は不変条件に必要な `id` / `isBuiltin` / `baseWidth` だけを持つ抽象モデルで、TypeScript の `PenPreset` はこれに `name` / `model` / `smoothing` / `dynamics` を加えた具体型である。
+
+```lean
+namespace RhizochromaAdditions
+
+structure PenPreset where
+  id : Nat
+  isBuiltin : Bool
+  baseWidth : Nat
+  deriving Repr, DecidableEq
+
+def presetUniqueIds : List PenPreset → Prop
+  | [] => True
+  | p :: rest => (∀ r ∈ rest, r.id ≠ p.id) ∧ presetUniqueIds rest
+
+def deletePresetById (targetId : Nat) : List PenPreset → List PenPreset
+  | [] => []
+  | p :: rest =>
+    if p.id = targetId ∧ p.isBuiltin = false then
+      deletePresetById targetId rest
+    else
+      p :: deletePresetById targetId rest
+
+theorem deletePreset_preserves_builtin (tid : Nat) (xs : List PenPreset) (p : PenPreset)
+    (hin : p ∈ xs) (hbi : p.isBuiltin = true) :
+    p ∈ deletePresetById tid xs := by
+  induction xs with
+  | nil => cases hin
+  | cons x rest ih =>
+    unfold deletePresetById
+    rcases List.mem_cons.mp hin with rfl | hin_rest
+    · split
+      · rename_i hdel
+        simp [hbi] at hdel
+      · exact List.mem_cons.mpr (Or.inl rfl)
+    · split
+      · exact ih hin_rest
+      · exact List.mem_cons.mpr (Or.inr (ih hin_rest))
+
+theorem deletePreset_mem_subset (tid : Nat) (xs : List PenPreset) (p : PenPreset)
+    (h : p ∈ deletePresetById tid xs) : p ∈ xs := by
+  induction xs with
+  | nil => simp [deletePresetById] at h
+  | cons x rest ih =>
+    unfold deletePresetById at h
+    split at h
+    · exact List.mem_cons.mpr (Or.inr (ih h))
+    · rcases List.mem_cons.mp h with rfl | hrest
+      · exact List.mem_cons.mpr (Or.inl rfl)
+      · exact List.mem_cons.mpr (Or.inr (ih hrest))
+
+theorem deletePreset_preserves_uniqueIds (tid : Nat) (xs : List PenPreset) :
+    presetUniqueIds xs → presetUniqueIds (deletePresetById tid xs) := by
+  induction xs with
+  | nil => intro h; exact h
+  | cons x rest ih =>
+    intro ⟨hforall, hrest⟩
+    unfold deletePresetById
+    split
+    · exact ih hrest
+    · dsimp [presetUniqueIds]
+      constructor
+      · intro r hr
+        exact hforall r (deletePreset_mem_subset tid rest r hr)
+      · exact ih hrest
+
+def upsertCustomPreset (newP : PenPreset) : List PenPreset → List PenPreset
+  | [] => [{ newP with isBuiltin := false }]
+  | p :: rest =>
+    if p.id = newP.id then
+      if p.isBuiltin = true then
+        p :: rest
+      else
+        { newP with isBuiltin := false } :: rest
+    else
+      p :: upsertCustomPreset newP rest
+
+theorem upsert_preserves_builtin (newP : PenPreset) (xs : List PenPreset) (p : PenPreset)
+    (hin : p ∈ xs) (hbi : p.isBuiltin = true) :
+    p ∈ upsertCustomPreset newP xs := by
+  induction xs with
+  | nil => cases hin
+  | cons x rest ih =>
+    unfold upsertCustomPreset
+    rcases List.mem_cons.mp hin with rfl | hin_rest
+    · split
+      · exact List.mem_cons.mpr (Or.inl rfl)
+      · exact List.mem_cons.mpr (Or.inl rfl)
+    · split
+      · split
+        · exact List.mem_cons.mpr (Or.inr hin_rest)
+        · exact List.mem_cons.mpr (Or.inr hin_rest)
+      · exact List.mem_cons.mpr (Or.inr (ih hin_rest))
+
+theorem upsert_mem_id_exists (newP : PenPreset) (xs : List PenPreset) (r : PenPreset)
+    (hr : r ∈ upsertCustomPreset newP xs) :
+    r.id = newP.id ∨ ∃ q ∈ xs, q.id = r.id := by
+  induction xs with
+  | nil =>
+    simp [upsertCustomPreset] at hr
+    subst hr
+    exact Or.inl rfl
+  | cons x rest ih =>
+    unfold upsertCustomPreset at hr
+    split at hr
+    · split at hr
+      · rcases List.mem_cons.mp hr with rfl | hr_rest
+        · exact Or.inr ⟨r, List.mem_cons.mpr (Or.inl rfl), rfl⟩
+        · exact Or.inr ⟨r, List.mem_cons.mpr (Or.inr hr_rest), rfl⟩
+      · rcases List.mem_cons.mp hr with rfl | hr_rest
+        · exact Or.inl rfl
+        · exact Or.inr ⟨r, List.mem_cons.mpr (Or.inr hr_rest), rfl⟩
+    · rcases List.mem_cons.mp hr with rfl | hr_rest
+      · exact Or.inr ⟨r, List.mem_cons.mpr (Or.inl rfl), rfl⟩
+      · rcases ih hr_rest with heq | ⟨q, hqin, hqid⟩
+        · exact Or.inl heq
+        · exact Or.inr ⟨q, List.mem_cons.mpr (Or.inr hqin), hqid⟩
+
+theorem upsert_preserves_uniqueIds (newP : PenPreset) (xs : List PenPreset) :
+    presetUniqueIds xs → presetUniqueIds (upsertCustomPreset newP xs) := by
+  induction xs with
+  | nil =>
+    intro _
+    simp [upsertCustomPreset, presetUniqueIds]
+  | cons x rest ih =>
+    intro ⟨hforall, hrest⟩
+    unfold upsertCustomPreset
+    split
+    · rename_i heqid
+      split
+      · exact ⟨hforall, hrest⟩
+      · dsimp [presetUniqueIds]
+        constructor
+        · intro r hr
+          have hne := hforall r hr
+          dsimp
+          omega
+        · exact hrest
+    · rename_i hneid
+      dsimp [presetUniqueIds]
+      constructor
+      · intro r hr
+        rcases upsert_mem_id_exists newP rest r hr with hreq | ⟨q, hqin, hqid⟩
+        · omega
+        · have hne := hforall q hqin
+          omega
+      · exact ih hrest
+
+def screenWidthToEm (w canvasPx : Nat) : Nat :=
+  if canvasPx = 0 then w
+  else (w * 1000 + canvasPx - 1) / canvasPx
+
+theorem screenWidthToEm_pos (w canvasPx : Nat) (hw : 1 ≤ w) :
+    1 ≤ screenWidthToEm w canvasPx := by
+  unfold screenWidthToEm
+  split
+  · exact hw
+  · rename_i hne
+    have hpos : 0 < (w * 1000 + canvasPx - 1) / canvasPx :=
+      Nat.div_pos (by omega) (by omega)
+    omega
+
+def rococoTaperWidth (origW targetW gate : Nat) : Nat :=
+  let g := min gate 1000
+  (origW * (1000 - g) + targetW * g) / 1000
+
+theorem div1000_bounds_add (lo hi val : Nat)
+    (hlow : lo * 1000 ≤ val) (hhigh : val ≤ hi * 1000) :
+    lo ≤ val / 1000 ∧ val / 1000 ≤ hi := by
+  omega
+
+theorem rococoTaper_bounds (tipMin maxW origW targetW gate : Nat)
+    (ho : tipMin ≤ origW ∧ origW ≤ maxW)
+    (ht : tipMin ≤ targetW ∧ targetW ≤ maxW) :
+    tipMin ≤ rococoTaperWidth origW targetW gate ∧
+    rococoTaperWidth origW targetW gate ≤ maxW := by
+  unfold rococoTaperWidth
+  dsimp
+  have hg : min gate 1000 ≤ 1000 := Nat.min_le_right gate 1000
+  have hlow : tipMin * 1000 ≤ origW * (1000 - min gate 1000) + targetW * min gate 1000 := by
+    calc tipMin * 1000
+      _ = tipMin * ((1000 - min gate 1000) + min gate 1000) := by congr 1; omega
+      _ = tipMin * (1000 - min gate 1000) + tipMin * min gate 1000 := Nat.mul_add tipMin _ _
+      _ ≤ origW * (1000 - min gate 1000) + targetW * min gate 1000 :=
+          Nat.add_le_add (Nat.mul_le_mul_right _ ho.1) (Nat.mul_le_mul_right _ ht.1)
+  have hhigh : origW * (1000 - min gate 1000) + targetW * min gate 1000 ≤ maxW * 1000 := by
+    calc origW * (1000 - min gate 1000) + targetW * min gate 1000
+      _ ≤ maxW * (1000 - min gate 1000) + maxW * min gate 1000 :=
+          Nat.add_le_add (Nat.mul_le_mul_right _ ho.2) (Nat.mul_le_mul_right _ ht.2)
+      _ = maxW * ((1000 - min gate 1000) + min gate 1000) := (Nat.mul_add maxW _ _).symm
+      _ = maxW * 1000 := by congr 1; omega
+  exact div1000_bounds_add tipMin maxW _ hlow hhigh
+
+end RhizochromaAdditions
 ```

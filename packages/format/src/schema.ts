@@ -1,0 +1,328 @@
+import {
+  DEFAULT_CANVAS_PX,
+  DEFAULT_SIMPLIFY_TOLERANCE,
+  isClosedOutline,
+  isPenModel,
+  sanitizeStrokeOptions,
+  type DynamicsParams,
+  type PathCommand,
+  type RawPoint,
+  type StrokeOptions,
+} from '@rhizochroma/core';
+import { customPresets, normalizeLibrary, toStoredPreset, type StoredPenPreset } from './presets';
+import { NOTDEF_KEY, glyphNameFor, isValidCanvasKey, labelFor, parseGlyphKey } from './unicode';
+
+export const FORMAT_VERSION = '1.0.0';
+
+export type ProjectType = 'font' | 'illustration';
+
+export interface Stroke {
+  id: number;
+  createdAt: number;
+  visible: boolean;
+  color: string;
+  /** 描いたときに選んだプリセット名 (由来の表示用)。再現に必要な情報は options が自己完結で持つ。 */
+  preset: string;
+  options: StrokeOptions;
+  /** 非破壊の源泉データ: EM スクエア論理座標 (0..1000) の生入力列 */
+  rawPoints: RawPoint[];
+  /** 表示高速化・書き出し用キャッシュ。options 変更時に rawPoints から再構築できる。 */
+  cachedOutline?: PathCommand[];
+}
+
+export interface Canvas {
+  glyphName: string;
+  /** Unicode スカラ値。`.notdef` は null */
+  unicode: number | null;
+  label: string;
+  advanceWidth: number;
+  feature?: string;
+  /** 配列の並び順がそのまま書き順 (描画順) */
+  strokes: Stroke[];
+}
+
+export interface ProjectMetadata {
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  unitsPerEm: number;
+  ascender: number;
+  descender: number;
+}
+
+export interface Project {
+  formatVersion: string;
+  projectType: ProjectType;
+  metadata: ProjectMetadata;
+  /** 次に割り当てるストローク ID (プロジェクト全体で単調増加。Undo で ID が再利用されない) */
+  nextStrokeId: number;
+  /** 持ち運び用のカスタムペンプリセット (標準 4 種は含めない)。ストロークは options を自己完結で持つので描画には不要。 */
+  penPresets?: StoredPenPreset[];
+  canvases: Record<string, Canvas>;
+}
+
+export function createNotdefCanvas(): Canvas {
+  return { glyphName: '.notdef', unicode: null, label: '未定義 (.notdef)', advanceWidth: 1000, strokes: [] };
+}
+
+export function createCanvasForCodePoint(cp: number): Canvas {
+  return { glyphName: glyphNameFor(cp), unicode: cp, label: labelFor(cp), advanceWidth: 1000, strokes: [] };
+}
+
+export function createProject(opts: { title?: string; projectType?: ProjectType; now?: string } = {}): Project {
+  const now = opts.now ?? new Date().toISOString();
+  return {
+    formatVersion: FORMAT_VERSION,
+    projectType: opts.projectType ?? 'font',
+    metadata: {
+      title: opts.title ?? 'Untitled Font',
+      createdAt: now,
+      updatedAt: now,
+      unitsPerEm: 1000,
+      ascender: 800,
+      descender: -200,
+    },
+    nextStrokeId: 1,
+    canvases: { [NOTDEF_KEY]: createNotdefCanvas() },
+  };
+}
+
+export type ValidationResult<T> =
+  | { ok: true; value: T; warnings: string[] }
+  | { ok: false; errors: string[] };
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+
+function parseOptions(v: unknown, path: string, errors: string[]): StrokeOptions | null {
+  if (!isObj(v)) {
+    errors.push(`${path}: must be an object`);
+    return null;
+  }
+  if (!isPenModel(v.model)) {
+    errors.push(`${path}.model: must be one of Velvet | Rococo | Meteor | Cobalt`);
+    return null;
+  }
+  let ok = true;
+  for (const k of ['baseWidth', 'smoothing', 'minDist'] as const) {
+    if (!isNum(v[k])) {
+      errors.push(`${path}.${k}: must be a finite number`);
+      ok = false;
+    }
+  }
+  for (const k of ['canvasPx', 'simplifyTolerance', 'pressureSensitivity'] as const) {
+    if (v[k] !== undefined && !isNum(v[k])) {
+      errors.push(`${path}.${k}: must be a finite number when present`);
+      ok = false;
+    }
+  }
+  if (v.dynamics !== undefined && !isObj(v.dynamics)) {
+    errors.push(`${path}.dynamics: must be an object when present`);
+    ok = false;
+  }
+  if (!ok) return null;
+  const raw = {
+    model: v.model,
+    baseWidth: v.baseWidth as number,
+    smoothing: v.smoothing as number,
+    minDist: v.minDist as number,
+    canvasPx: (v.canvasPx as number | undefined) ?? DEFAULT_CANVAS_PX,
+    simplifyTolerance: (v.simplifyTolerance as number | undefined) ?? DEFAULT_SIMPLIFY_TOLERANCE,
+    dynamics: (v.dynamics ?? {}) as DynamicsParams,
+    ...(v.pressureSensitivity !== undefined ? { pressureSensitivity: v.pressureSensitivity as number } : {}),
+  };
+  // mode はモデルから決まる (保存値が食い違っていても無視して整合させる)
+  return sanitizeStrokeOptions({ mode: 'brush', ...raw });
+}
+
+function parseRawPoints(v: unknown, path: string, errors: string[]): RawPoint[] | null {
+  if (!Array.isArray(v)) {
+    errors.push(`${path}: must be an array`);
+    return null;
+  }
+  const out: RawPoint[] = [];
+  for (let i = 0; i < v.length; i++) {
+    const p: unknown = v[i];
+    if (!isObj(p) || !isNum(p.x) || !isNum(p.y) || !isNum(p.t) || (p.p !== undefined && !isNum(p.p))) {
+      errors.push(`${path}[${i}]: must be {x, y, t} (finite numbers) with optional p`);
+      return null;
+    }
+    out.push(p.p === undefined ? { x: p.x, y: p.y, t: p.t } : { x: p.x, y: p.y, t: p.t, p: p.p });
+  }
+  return out;
+}
+
+function parseOutline(v: unknown): PathCommand[] | null {
+  if (!Array.isArray(v)) return null;
+  const out: PathCommand[] = [];
+  for (const c of v as unknown[]) {
+    if (!isObj(c)) return null;
+    switch (c.type) {
+      case 'M':
+      case 'L':
+        if (!isNum(c.x) || !isNum(c.y)) return null;
+        out.push({ type: c.type, x: c.x, y: c.y });
+        break;
+      case 'C':
+        if (![c.cp1x, c.cp1y, c.cp2x, c.cp2y, c.x, c.y].every(isNum)) return null;
+        out.push({
+          type: 'C',
+          cp1x: c.cp1x as number,
+          cp1y: c.cp1y as number,
+          cp2x: c.cp2x as number,
+          cp2y: c.cp2y as number,
+          x: c.x as number,
+          y: c.y as number,
+        });
+        break;
+      case 'Z':
+        out.push({ type: 'Z' });
+        break;
+      default:
+        return null;
+    }
+  }
+  return out;
+}
+
+/**
+ * `.rhizo.json` の検証と正規化。構造の誤りは errors、補正できるものは warnings。
+ * - 正規キー (U+XXXX / .notdef) と canvas.unicode の整合、サロゲート領域の拒否
+ * - ストローク ID のプロジェクト内一意 (Lean uniqueIds)
+ * - 壊れた / 閉じていない cachedOutline は捨てる (rawPoints から再構築できるため)
+ * - `.notdef` が無ければ補う、nextStrokeId が不足していれば補正する
+ */
+export function validateProject(input: unknown): ValidationResult<Project> {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  if (!isObj(input)) return { ok: false, errors: ['root: must be an object'] };
+
+  if (typeof input.formatVersion !== 'string' || !/^1\.\d+\.\d+$/.test(input.formatVersion)) {
+    errors.push('formatVersion: must be "1.x.y"');
+  }
+  if (input.projectType !== 'font' && input.projectType !== 'illustration') {
+    errors.push('projectType: must be "font" or "illustration"');
+  }
+  const md = input.metadata;
+  if (
+    !isObj(md) ||
+    typeof md.title !== 'string' ||
+    typeof md.createdAt !== 'string' ||
+    typeof md.updatedAt !== 'string' ||
+    !isNum(md.unitsPerEm) ||
+    md.unitsPerEm <= 0 ||
+    !isNum(md.ascender) ||
+    !isNum(md.descender)
+  ) {
+    errors.push('metadata: title/createdAt/updatedAt (string), unitsPerEm (> 0), ascender, descender (number) are required');
+  }
+  if (!isObj(input.canvases)) errors.push('canvases: must be an object');
+  if (errors.length > 0 || !isObj(input.canvases) || !isObj(md)) return { ok: false, errors };
+
+  const canvases: Record<string, Canvas> = {};
+  const seenIds = new Set<number>();
+  let maxId = 0;
+
+  for (const [key, c] of Object.entries(input.canvases)) {
+    const cpath = `canvases[${JSON.stringify(key)}]`;
+    if (!isValidCanvasKey(key)) {
+      errors.push(`${cpath}: key must be ".notdef" or a canonical "U+XXXX" Unicode scalar key`);
+      continue;
+    }
+    if (!isObj(c)) {
+      errors.push(`${cpath}: must be an object`);
+      continue;
+    }
+    const cp = key === NOTDEF_KEY ? null : parseGlyphKey(key);
+    if (c.unicode !== cp) errors.push(`${cpath}.unicode: must be ${cp === null ? 'null' : cp} for key ${key}`);
+    if (c.advanceWidth !== undefined && (!isNum(c.advanceWidth) || c.advanceWidth < 0)) {
+      errors.push(`${cpath}.advanceWidth: must be a non-negative number`);
+    }
+    if (!Array.isArray(c.strokes)) {
+      errors.push(`${cpath}.strokes: must be an array`);
+      continue;
+    }
+    const strokes: Stroke[] = [];
+    (c.strokes as unknown[]).forEach((s, i) => {
+      const spath = `${cpath}.strokes[${i}]`;
+      if (!isObj(s)) {
+        errors.push(`${spath}: must be an object`);
+        return;
+      }
+      if (!isNum(s.id) || !Number.isInteger(s.id) || s.id < 1) {
+        errors.push(`${spath}.id: must be a positive integer`);
+        return;
+      }
+      if (seenIds.has(s.id)) {
+        errors.push(`${spath}.id: duplicate stroke id ${s.id}`);
+        return;
+      }
+      seenIds.add(s.id);
+      maxId = Math.max(maxId, s.id);
+      const options = parseOptions(s.options, `${spath}.options`, errors);
+      const rawPoints = parseRawPoints(s.rawPoints, `${spath}.rawPoints`, errors);
+      if (!options || !rawPoints) return;
+      const stroke: Stroke = {
+        id: s.id,
+        createdAt: isNum(s.createdAt) ? s.createdAt : 0,
+        visible: typeof s.visible === 'boolean' ? s.visible : true,
+        color: typeof s.color === 'string' ? s.color : '#000000',
+        preset: typeof s.preset === 'string' ? s.preset : options.model,
+        options,
+        rawPoints,
+      };
+      if (s.cachedOutline !== undefined) {
+        const outline = parseOutline(s.cachedOutline);
+        if (outline && (outline.length === 0 || isClosedOutline(outline))) stroke.cachedOutline = outline;
+        else warnings.push(`${spath}.cachedOutline: invalid or not closed; dropped (rebuildable from rawPoints)`);
+      }
+      strokes.push(stroke);
+    });
+    const canvas: Canvas = {
+      glyphName: typeof c.glyphName === 'string' && c.glyphName !== '' ? c.glyphName : cp === null ? '.notdef' : glyphNameFor(cp),
+      unicode: cp,
+      label: typeof c.label === 'string' ? c.label : cp === null ? '未定義 (.notdef)' : labelFor(cp),
+      advanceWidth: isNum(c.advanceWidth) ? c.advanceWidth : 1000,
+      strokes,
+    };
+    if (typeof c.feature === 'string') canvas.feature = c.feature;
+    canvases[key] = canvas;
+  }
+  if (errors.length > 0) return { ok: false, errors };
+
+  if (!(NOTDEF_KEY in canvases)) {
+    canvases[NOTDEF_KEY] = createNotdefCanvas();
+    warnings.push('canvases: ".notdef" was missing and has been added');
+  }
+
+  const givenNext = input.nextStrokeId;
+  let nextStrokeId: number;
+  if (isNum(givenNext) && Number.isInteger(givenNext) && givenNext > maxId) {
+    nextStrokeId = givenNext;
+  } else {
+    if (givenNext !== undefined) warnings.push(`nextStrokeId: corrected to ${maxId + 1}`);
+    nextStrokeId = maxId + 1;
+  }
+
+  const project: Project = {
+    formatVersion: input.formatVersion as string,
+    projectType: input.projectType as ProjectType,
+    metadata: {
+      title: md.title as string,
+      createdAt: md.createdAt as string,
+      updatedAt: md.updatedAt as string,
+      unitsPerEm: md.unitsPerEm as number,
+      ascender: md.ascender as number,
+      descender: md.descender as number,
+    },
+    nextStrokeId,
+    canvases,
+  };
+  if (input.penPresets !== undefined) {
+    const customs = customPresets(normalizeLibrary(input.penPresets)).map(toStoredPreset);
+    const given = Array.isArray(input.penPresets) ? input.penPresets.length : 0;
+    if (customs.length !== given) warnings.push(`penPresets: ${given - customs.length} invalid item(s) dropped`);
+    project.penPresets = customs;
+  }
+  return { ok: true, value: project, warnings };
+}

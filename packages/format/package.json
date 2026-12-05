@@ -1,0 +1,13 @@
+{
+  "name": "@rhizochroma/format",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Non-destructive project data, stroke history and pen preset management.",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "sideEffects": false,
+  "dependencies": {
+    "@rhizochroma/core": "*"
+  }
+}
