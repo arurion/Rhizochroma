@@ -3,12 +3,12 @@
 > 別セッションへ引き継ぐときは、まずこのファイルと `SPEC.md` を読むこと。
 > **作業のたびに「現在の状態」「次にやること」「決定事項」を更新してコミットする。**
 
-最終更新: Step 2 実装完了 (PR → CI 確認後にマージ)
+最終更新: Step 2 完了・マージ済み (PR #2)。次は Step 3
 
 ## 現在の状態
 
 - **Step 1 完了・マージ済み** (PR #1): モノレポ土台、CI、README、`packages/core` の初版。
-- **Step 2 (ブランチ `step2/format-and-core-tuning`)**: 実装完了。
+- **Step 2 完了・マージ済み** (PR #2、ブランチ `step2/format-and-core-tuning`)。
   - `packages/core` を実機テストで確定した仕様へ調整 (px 基準、4 モデルの確定式・係数、Rococo の終端抜き)
   - `packages/format` 新設: `unicode` / `strokeList` / `store` / `presets` / `presetStorage` / `schema` / `serializer`
   - `SPEC.md` 更新 (§2.1 / §2.2 / §3.2 / §3.4 新設 / §5.3 新設 / §6.2 追記 / 文字数 179→173 の訂正)
