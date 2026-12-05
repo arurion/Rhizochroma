@@ -3,6 +3,7 @@ import type { RawPoint } from './types';
 
 export const SMOOTHING_MIN = 1;
 export const SMOOTHING_MAX = 20;
+/** 最小移動距離の既定値。座標系と同じ単位 (pipeline からは px で呼ばれる)。 */
 export const DEFAULT_MIN_DIST = 1.0;
 
 export interface FilterOptions {
