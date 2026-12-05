@@ -1,0 +1,24 @@
+{
+  "name": "rhizochroma",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Non-destructive, velocity-aware vector outline engine and web studio for handwritten font making.",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "typecheck": "tsc -p packages/core/tsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "check": "npm run typecheck && npm run test"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

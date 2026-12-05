@@ -1,0 +1,10 @@
+{
+  "name": "@rhizochroma/core",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Dependency-free pure vector outline engine (no DOM / no Node APIs).",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "sideEffects": false
+}
