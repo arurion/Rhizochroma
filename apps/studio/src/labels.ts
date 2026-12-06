@@ -8,7 +8,7 @@ export const MODEL_LABEL: Record<PenModel, string> = {
 };
 
 export const PARAM_LABEL: Record<keyof DynamicsParams, string> = {
-  speedRef: '速さの基準 (px/秒)',
+  speedRef: '太さが変わる速さの基準 (px/秒)',
   initialSpeed: '描き始めの速さ (px/秒)',
   minMult: '細さの下限 (倍率)',
   swingMult: '太さの振れ幅 (倍率)',
@@ -18,7 +18,13 @@ export const PARAM_LABEL: Record<keyof DynamicsParams, string> = {
   taperRatio: '払いの長さ (全長比)',
   taperMaxPx: '払いの最大長 (px)',
   tipMinWidth: '払い先の太さ (px)',
-  taperSpeedGate: '払いになる速さ (px/秒)',
+  velWeight: '払い判定: 速さの重み',
+  accelWeight: '払い判定: 加速の重み',
+  jerkWeight: '払い判定: 弾きの重み',
+  velRef: '払い判定: 速さの基準 (px/秒)',
+  accelRef: '払い判定: 加速度の基準 (px/秒²)',
+  jerkRef: '払い判定: 躍度の基準 (px/秒³)',
+  liveRatio: '描画中に先行して細らせる割合',
 };
 
 export const PARAM_STEP: Record<keyof DynamicsParams, number> = {
@@ -32,7 +38,13 @@ export const PARAM_STEP: Record<keyof DynamicsParams, number> = {
   taperRatio: 0.01,
   taperMaxPx: 1,
   tipMinWidth: 0.1,
-  taperSpeedGate: 10,
+  velWeight: 0.01,
+  accelWeight: 0.01,
+  jerkWeight: 0.01,
+  velRef: 10,
+  accelRef: 100,
+  jerkRef: 1000,
+  liveRatio: 0.01,
 };
 
 export const SAVE_ERROR_LABEL: Record<string, string> = {

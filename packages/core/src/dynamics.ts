@@ -76,6 +76,78 @@ export function hasUsablePressure(points: readonly RawPoint[]): boolean {
   return count >= 2 && max - min >= 0.02;
 }
 
+/** 直近最大 3 点 (可変ウィンドウ) の移動平均 (MA3)。 */
+export function movingAverage3(xs: readonly number[]): number[] {
+  return xs.map((_, i) => {
+    const from = Math.max(0, i - 2);
+    let sum = 0;
+    for (let k = from; k <= i; k++) sum += xs[k]!;
+    return sum / (i - from + 1);
+  });
+}
+
+/** 加速度・躍度の微分で割る時間の下限 [秒]。時刻が同じ・極端に近い点でも発散させない。 */
+export const MIN_DT_SEC = 0.008;
+
+export interface Kinematics {
+  /** 平滑化速度 sv = MA3(v) [px/s] */
+  sv: number[];
+  /** 平滑化加速度 sa = MA3((sv_i − sv_{i−1}) / max(dt, 0.008)) [px/s²] */
+  sa: number[];
+  /** 平滑化躍度 sj = MA3((sa_i − sa_{i−1}) / max(dt, 0.008)) [px/s³] */
+  sj: number[];
+}
+
+/** 点列 (px 座標) の平滑化キネマティクス (SPEC §2.2.3)。 */
+export function smoothedKinematics(points: readonly RawPoint[]): Kinematics {
+  const sv = movingAverage3(pointVelocities(points));
+  const dt = points.map((p, i) => (i === 0 ? MIN_DT_SEC : Math.max((p.t - points[i - 1]!.t) / 1000, MIN_DT_SEC)));
+  const sa = movingAverage3(sv.map((x, i) => (i === 0 ? 0 : (x - sv[i - 1]!) / dt[i]!)));
+  const sj = movingAverage3(sa.map((x, i) => (i === 0 ? 0 : (x - sa[i - 1]!) / dt[i]!)));
+  return { sv, sa, sj };
+}
+
+export interface RococoScores {
+  vScore: number;
+  aScore: number;
+  jScore: number;
+  /** 抜きゲート 0..1 (0 = 丸く残す、1 = 先端まで細らせる) */
+  gate: number;
+  /** 抜きのイージング指数 (小さいほど早く細り始める) */
+  power: number;
+}
+
+/**
+ * 終端区間 (start 以降) のキネマティクスから抜きゲートを求める (SPEC §2.2.3)。
+ *   vScore = clamp(maxSV / velRef, 0, 1)
+ *   aScore = clamp(avgSA / accelRef, −1, 1)   加速ハライ > 0 で強め、減速トメ < 0 で抑える
+ *   jScore = clamp(maxPosSJ / jerkRef, 0, 1)  弾き立ち上がりを後押し
+ *   gate   = clamp(velWeight·vScore + accelWeight·aScore + jerkWeight·jScore, 0, 1)
+ *   power  = clamp(0.85 − 0.25·max(0, aScore) − 0.15·jScore, 0.45, 1)
+ */
+export function rococoScores(k: Kinematics, start: number, d: DynamicsParams): RococoScores {
+  const n = k.sv.length;
+  let maxSV = 0;
+  let sumSA = 0;
+  let maxPosSJ = 0;
+  for (let i = start; i < n; i++) {
+    maxSV = Math.max(maxSV, k.sv[i]!);
+    sumSA += k.sa[i]!;
+    maxPosSJ = Math.max(maxPosSJ, k.sj[i]!);
+  }
+  const count = Math.max(n - start, 1);
+  const vScore = clamp(maxSV / d.velRef, 0, 1);
+  const aScore = clamp(sumSA / count / d.accelRef, -1, 1);
+  const jScore = clamp(maxPosSJ / d.jerkRef, 0, 1);
+  return {
+    vScore,
+    aScore,
+    jScore,
+    gate: clamp(d.velWeight * vScore + d.accelWeight * aScore + d.jerkWeight * jScore, 0, 1),
+    power: clamp(0.85 - 0.25 * Math.max(0, aScore) - 0.15 * jScore, 0.45, 1),
+  };
+}
+
 /**
  * Lean `rococoTaperWidth`: 元の幅から先端幅へ、強さ strength ∈ [0,1] でブレンドする。
  * Lean の gate (‰, 0..1000) は strength × 1000 に対応する。
@@ -87,18 +159,20 @@ export function rococoTaperWidth(orig: number, target: number, strength: number)
 }
 
 /**
- * Rococo の確定時の終端抜き (SPEC §2.2)。弧長ベース × 速度連動。
+ * Rococo の終端抜き (SPEC §2.2.3)。速度・加速度・躍度の力学モデルで抜きの強さ (gate) を決める。
  *
- * - 抜く長さ taperLen = min(全長 × taperRatio, taperMaxPx)。末尾 3 点は最低でも対象にする。
- * - 終端域の最大速度が taperSpeedGate 未満 (低速のトメ) なら何もしない = 丸く残す。
- * - gate 以上 (払い) なら、終端域に入ってから先端へ向けて u^0.8 の強さで tipMinWidth まで細らせる。
+ * - 抜く区間: 終端から min(全長 × taperRatio, taperMaxPx)。末尾 3 点は最低でも対象にする。
+ * - 区間内の点は、終端に向かう進行度 u (0 → 1) に対し、強さ gate · u^power で tipMinWidth へ近づく。
+ *   減速して止めたトメは gate ≈ 0 で丸く残り、加速して払うほど先端まで細る。
+ * - gateScale: 確定時は 1、描画中プレビューは liveRatio (その瞬間のゲートを弱めて先行させる)。
  * - 抜きで幅が太くなることはない。
  */
 export function applyRococoTaper(
   points: readonly RawPoint[],
   widths: readonly number[],
-  speeds: readonly number[],
+  kin: Kinematics,
   d: DynamicsParams,
+  gateScale = 1,
 ): number[] {
   const n = points.length;
   const out = widths.slice();
@@ -113,13 +187,13 @@ export function applyRococoTaper(
   start = Math.min(start, Math.max(n - 3, 0));
   const regionLen = distToEnd[start]!;
   if (!(regionLen > 0)) return out;
-  let maxSpeed = 0;
-  for (let i = start; i < n; i++) maxSpeed = Math.max(maxSpeed, speeds[i]!);
-  if (maxSpeed < d.taperSpeedGate) return out;
+  const { gate, power } = rococoScores(kin, start, d);
+  const strength = clamp(gate * gateScale, 0, 1);
+  if (!(strength > 0)) return out;
   const bounds = widthBounds();
   for (let i = start; i < n; i++) {
     const u = clamp(1 - distToEnd[i]! / regionLen, 0, 1);
-    const tapered = rococoTaperWidth(widths[i]!, d.tipMinWidth, u ** 0.8);
+    const tapered = rococoTaperWidth(widths[i]!, d.tipMinWidth, strength * u ** power);
     out[i] = clampWidth(Math.min(widths[i]!, tapered), bounds);
   }
   return out;
@@ -127,8 +201,8 @@ export function applyRococoTaper(
 
 export interface ComputeWidthsOptions {
   /**
-   * true (既定): 確定時。Rococo の終端抜きを適用する。
-   * false: 描画中のプレビュー。終端はまだ分からないので終端抜きを掛けない。
+   * true (既定): 確定時。Rococo の終端抜きを gate どおりに適用する。
+   * false: 描画中のプレビュー。その瞬間のゲートに liveRatio を掛けて、少し細りを先行させる。
    */
   final?: boolean;
 }
@@ -194,6 +268,6 @@ export function computeWidths(
     widths.push(clampWidth(w, bounds));
   }
 
-  if (model === 'Rococo' && (opts.final ?? true)) return applyRococoTaper(points, widths, v, d);
+  if (model === 'Rococo') return applyRococoTaper(points, widths, smoothedKinematics(points), d, (opts.final ?? true) ? 1 : d.liveRatio);
   return widths;
 }

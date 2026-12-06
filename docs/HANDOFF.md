@@ -41,7 +41,7 @@ Pages の URL を Android Chrome (スマートフォン・タブレット) で�
 - **px 基準 (重要)**: 速度・最小距離間引き・移動平均・線幅はすべて**入力時の CSS px 空間**で評価する。`rawPoints` は EM 座標のまま保存し、`options.canvasPx` (描いた時点のキャンバス一辺 px、既定 1000) で `inputScale = canvasPx / 1000` を作って、リビルド時に px へ変換 → 評価 → 中心線を EM へ戻し、線幅は `w × 1000 / canvasPx` (`screenWidthToEm`) で EM へ変換する。**studio は描画時に必ず `canvasPx` を渡すこと** (未指定だと px = EM 扱いで速度が誇張される)。
 - 線幅の範囲は **[0.5, 50] px** (Velvet 式の `min(50, …)` に合わせて全モデル共通。Lean 定理3/16 の lo, hi)。
 - **Velvet / Rococo**: `w = min(50, 0.5 + base·(minMult + swingMult·(0.5cos(απ)+0.5)))`。α0 は初速 750px/s 相当 (`c(0.25) ≈ 0.719`)、先頭点の幅は α0 のまま (先頭点は速度未定義のため更新しない)。入り抜きテーパーは掛けない。
-- **Rococo の終端抜き**: `taperLen = min(全長·taperRatio, taperMaxPx)`、末尾 3 点は最低でも対象。終端域の最大速度 ≥ `taperSpeedGate` のときだけ `u^0.8` の強さで `tipMinWidth` へ。抜きで太くはならない。**プレビュー (`final: false`) では掛けず、確定 (`final: true`、既定) で掛ける。** 保存される `cachedOutline` は常に確定版。
+- **Rococo の終端抜き (PR A で力学モデルに更新)**: 平滑化キネマティクス (sv/sa/sj = MA3、dt 下限 8ms) → 終端域の maxSV・avgSA・maxPosSJ から `gate` → 強さ `gate·u^power` で `tipMinWidth` へ (SPEC §2.2.3)。`taperSpeedGate` は廃止 (古いデータの同名キーは読み込み時に無視される)。**プレビュー (`final: false`) は gate に `liveRatio` を掛けて弱く先行させ、確定 (`final: true`) で gate どおり**。保存される `cachedOutline` は常に確定版。
 - **Meteor**: `w = max(0.5 + (1+base)·gainMult·α, 0.5 + base·floorRatio)`、`initialSpeed` 既定 0 (α0 = 0)。**Meteor の初速は仕様に指定がなかったので 0 にした。**
 - **Cobalt**: 均等幅。筆圧も無視。
 - 筆圧: 値が 2 点以上あり max − min ≥ 0.02 のときだけ効かせる (マウス・タッチの固定値では太さが変わらない)。係数 `lerp(1, 0.5+p, sensitivity)`、`pressureSensitivity` 既定 0.6 (任意フィールド)。
