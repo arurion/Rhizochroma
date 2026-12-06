@@ -305,7 +305,7 @@ Rhizochroma/
 
 ### 5.3 ペン設定 UI の配置ルール
 * **通常作業時のパネル**には「**プリセット選択**（標準4種 + 保存済みマイプリセット）」「**太さ**」「**手ブレ補正**」のみをシンプルに並べる。
-* **詳細な係数スライダー**（`speedRef`, `minMult`, `swingMult`, `exponent`, `gainMult`, `floorRatio`, `taperRatio`, `taperMaxPx`, `tipMinWidth`, `taperSpeedGate`, `initialSpeed` 等。表示項目は `MODEL_PARAM_KEYS`）と「**現在の設定をプリセットとして保存**」「上書き」「削除」の UI は、**設定画面／詳細設定モーダル側**に置き、作業画面をすっきり保つ。標準プリセットには「削除」「上書き」を出さない。
+* **詳細な係数スライダー**（`speedRef`, `minMult`, `swingMult`, `exponent`, `gainMult`, `floorRatio`, `taperRatio`, `taperMaxPx`, `tipMinWidth`, `velWeight`, `accelWeight`, `jerkWeight`, `velRef`, `accelRef`, `jerkRef`, `liveRatio`, `initialSpeed` 等。表示項目は `MODEL_PARAM_KEYS`）と「**現在の設定をプリセットとして保存**」「上書き」「削除」の UI は、**設定画面／詳細設定モーダル側**に置き、作業画面をすっきり保つ。標準プリセットには「削除」「上書き」を出さない。
 * 作業パネルの「太さ」「手ブレ補正」はプリセットの値を一時的に上書きするだけで、プリセット自体は変更しない（保存は詳細設定側から明示的に行う）。
 
 ---
