@@ -93,10 +93,8 @@ Rhizochroma/
   * 余計な強い始点・終点テーパーは掛けない。
   * 既定: `baseWidth 12`, `smoothing 3`, `speedRef 3000`, `minMult 0.30`, `swingMult 1.40`, `initialSpeed 750`（$\alpha_0 = c(0.25) \approx 0.719$）
 * **`Rococo`（尖り抜き Brush）**
-  * Velvet と同一の余弦 EWMA 幅 + **弧長ベース × 速度連動の終端抜きのみ**を適用する。
-  * 抜く長さ $\text{taperLen} = \min(\text{全長} \times \text{taperRatio},\ \text{taperMaxPx})$。終端付近（末尾数点、または `taperLen` 内。最低でも末尾3点）の**最大速度**が `taperSpeedGate` 以上のときだけ、終端域に入ってから先端へ向けて $g = u^{0.8}$（$u$: 終端域内の進行度 0→1）の強さで `tipMinWidth` へ滑らかに先細りさせる（`rococoTaperWidth`、幅が太くなることはない）。**低速のトメは丸く残す。**
-  * **描画中プレビューでは終端抜きを掛けず、ストローク確定時に適用する**（`buildStrokeOutline(..., { final })`）。
-  * 既定: `baseWidth 12`, `smoothing 3`, `speedRef 3000`, `minMult 0.30`, `swingMult 1.40`, `initialSpeed 750`, `taperRatio 0.32`, `taperMaxPx 55`, `tipMinWidth 0.6`, `taperSpeedGate 420`
+  * Velvet と同一の余弦 EWMA 幅 + **速度・加速度・躍度の力学モデルによる終端抜き**を適用する（→ §2.2.3）。
+  * 既定: `baseWidth 12`, `smoothing 3`, `speedRef 3000`, `minMult 0.30`, `swingMult 1.40`, `initialSpeed 750`, `taperRatio 0.36`, `taperMaxPx 65`, `tipMinWidth 0.6`, `velWeight 0.60`, `accelWeight 0.55`, `jerkWeight 0.25`, `velRef 650`, `accelRef 4000`, `jerkRef 80000`, `liveRatio 0.35`
 * **`Meteor`（Pen・G ペン・シャープな線画向け / 非対称べき乗 EWMA）**
   * $c = r^{\text{exponent}}$。減衰時 ($c < \alpha_{i-1}$): $\alpha_i = 0.5(\alpha_{i-1} + c)$ / 増加時: $\alpha_i = 0.2(4\alpha_{i-1} + c)$
   * $w = \max(0.5 + (1 + \text{baseWidth}) \cdot \text{gainMult} \cdot \alpha_i,\ 0.5 + \text{baseWidth} \cdot \text{floorRatio})$（$[0.5, 50]$ にクランプ）
@@ -105,9 +103,21 @@ Rhizochroma/
   * 速度に関わらず $w = \text{clamp}(\text{baseWidth}, 0.5, 50)$ 固定。
   * 既定: `baseWidth 6`, `smoothing 3`
 
+#### 2.2.3 Rococo の終端抜き：速度・加速度・躍度の力学モデル
+実機（Android）の確認で、単なる最高速度のしきい値ではなく、払いの**加速**とトメの**減速**を見分けるモデルに改めた。入力は §2.1 のフィルタを通した px 空間の点列。
+1. **平滑化キネマティクス**（`smoothedKinematics`）: 速度 `v` から、`sv = MA3(v)`、`sa = MA3((sv_i − sv_{i−1}) / max(dt, 0.008))`、`sj = MA3((sa_i − sa_{i−1}) / max(dt, 0.008))`。`dt` は秒、`MA3` は直近最大 3 点の平均。`dt` の下限 0.008 秒で、時刻が近い・同じ点でも発散しない。
+2. **抜きゲート**: 終端区間（終端から `min(全長 × taperRatio, taperMaxPx)`、最低でも末尾 3 点）の最大平滑化速度 `maxSV`、平均加速度 `avgSA`、最大の正の躍度 `maxPosSJ` から
+   * `vScore = clamp(maxSV / velRef, 0, 1)`
+   * `aScore = clamp(avgSA / accelRef, −1, 1)`　（加速ハライ > 0 で抜きを強め、減速トメ < 0 で抑えて丸く残す）
+   * `jScore = clamp(maxPosSJ / jerkRef, 0, 1)`　（弾きの立ち上がりを後押し）
+   * `gate = clamp(velWeight·vScore + accelWeight·aScore + jerkWeight·jScore, 0, 1)`
+3. **補間**: 終端区間内の各点は、終端へ向かう進行度 `u`（0→1）に対し、強さ `gate · u^power` で元の幅 → `tipMinWidth` へブレンドする（`rococoTaperWidth`）。`power = clamp(0.85 − 0.25·max(0, aScore) − 0.15·jScore, 0.45, 1)`（加速・弾きが強いほど早く細り始める）。抜きで幅が太くなることはない。
+4. **描画中プレビュー（`liveRatio`）**: 描画中も、その瞬間の末尾でゲートを評価し、`liveRatio`（既定 0.35）を掛けて弱めに細りを**先行**させ、確定時（係数 1）との見た目のギャップを抑える（`buildStrokeOutline(..., { final: false })`）。
+5. 係数はすべて詳細設定モーダルで調整でき、プリセットとして保存できる。
+
 **筆圧**: 値が2点以上あり実際に変動している（max − min ≥ 0.02）ストロークにのみ、$w \leftarrow w \cdot \text{lerp}(1,\ 0.5 + p,\ \text{sensitivity})$（`pressureSensitivity` 既定 0.6）を掛ける。マウスやタッチの固定値では太さが変わらない。Cobalt は筆圧を無視する。
 
-**詳細係数**（`DynamicsParams`）はすべての標準プリセットで同じ構造で保持し、UI で編集可能な範囲を `DYNAMICS_RANGES`、モデルごとに表示すべき項目を `MODEL_PARAM_KEYS` で定義する（`speedRef` 200–20000、`minMult` 0.02–3、`swingMult` 0–4、`exponent` 0.3–4、`gainMult` 0.1–6、`floorRatio` 0–1.5、`taperRatio` 0–1、`taperMaxPx` 0–300、`tipMinWidth` 0.5–50、`taperSpeedGate` 0–20000、`initialSpeed` 0–20000）。範囲外・非数は既定値/クランプに戻る。
+**詳細係数**（`DynamicsParams`）はすべての標準プリセットで同じ構造で保持し、UI で編集可能な範囲を `DYNAMICS_RANGES`、モデルごとに表示すべき項目を `MODEL_PARAM_KEYS` で定義する（`speedRef` 200–20000、`minMult` 0.02–3、`swingMult` 0–4、`exponent` 0.3–4、`gainMult` 0.1–6、`floorRatio` 0–1.5、`taperRatio` 0–1、`taperMaxPx` 0–300、`tipMinWidth` 0.5–50、`velWeight` / `accelWeight` / `jerkWeight` 0–2、`velRef` 50–5000、`accelRef` 200–50000、`jerkRef` 2000–1000000、`liveRatio` 0–1、`initialSpeed` 0–20000）。範囲外・非数は既定値/クランプに戻る。
 
 ### 2.3 中心線スプライン ＆ 閉パス輪郭ビルダー (`spline.ts`, `outline.ts`)
 1. **Catmull-Rom スプライン（$t = 0.5$）と共線ガード**:
@@ -188,7 +198,9 @@ Rhizochroma/
             "dynamics": {
               "speedRef": 3000, "initialSpeed": 750, "minMult": 0.3, "swingMult": 1.4,
               "exponent": 1.5, "gainMult": 1.8, "floorRatio": 0.35,
-              "taperRatio": 0.32, "taperMaxPx": 55, "tipMinWidth": 0.6, "taperSpeedGate": 420
+              "taperRatio": 0.36, "taperMaxPx": 65, "tipMinWidth": 0.6,
+              "velWeight": 0.6, "accelWeight": 0.55, "jerkWeight": 0.25,
+              "velRef": 650, "accelRef": 4000, "jerkRef": 80000, "liveRatio": 0.35
             }
           },
           // 非破壊の源泉データ：EMスクエア論理座標 (0..1000) の生入力列
@@ -299,7 +311,7 @@ Rhizochroma/
 ---
 
 ### 5.4 実装メモ (Step 4)
-* **描画の流れ**: Pointer Events（`getCoalescedEvents()` の合体イベントを全点採用）で `rawPoints`（EM 座標 + `timeStamp` + 筆圧）を集める。描画中は `buildStrokeOutline(..., { final: false })` を preview 層だけに毎フレーム描き、指を離したら `store.addStroke` で確定する（確定時に Rococo の終端抜きと Schneider 簡略化が掛かる）。
+* **描画の流れ**: Pointer Events（`getCoalescedEvents()` の合体イベントを全点採用）で `rawPoints`（EM 座標 + `timeStamp` + 筆圧）を集める。描画中は `buildStrokeOutline(..., { final: false })` を preview 層だけに毎フレーム描き（Rococo は `liveRatio` 倍の弱い抜きを先行させる）、指を離したら `store.addStroke` で確定する（確定時に Rococo の終端抜きが gate どおりに掛かり、Schneider 簡略化も行う）。
 * **`canvasPx` の定義**: ズーム 100% 時の紙の一辺（CSS px）。ズームの影響を受けない。したがって拡大して描いても、太さ（px）と速度の評価が変わらず、字ごとの太さがそろう。ストロークごとに保存される。
 * **スタイラス優先（Palm Rejection）**: ON のとき `pointerType === 'pen'` だけが描く（マウス・指は描かない）。指 1 本のドラッグはパン、2 本指はピンチズーム + パン、**2 本指タップ（300ms 以内・12px 以内の移動）で Undo**。OFF のときは指でも描くが、2 本目の指が触れたら描きかけは確定せず破棄してジェスチャへ移る。ペンで描いている間は他のポインタ（手のひら）を無視する。
 * **パン・ズーム**: 紙全体の CSS transform（原点は紙の中心、ズーム 0.5〜8 倍）。ズーム確定後に、その倍率でバッファを作り直して滑らかさを保つ。`Ctrl` + ホイール（トラックパッドのピンチ）はズームに使い、ブラウザ全体の拡大は `preventDefault()` で抑止する。

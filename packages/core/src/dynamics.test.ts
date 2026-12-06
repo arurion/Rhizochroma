@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  MIN_DT_SEC,
   applyRococoTaper,
   brushCoefficient,
   computeWidths,
@@ -7,8 +8,11 @@ import {
   ewmaPenFall,
   ewmaPenRise,
   hasUsablePressure,
+  movingAverage3,
   pointVelocities,
+  rococoScores,
   rococoTaperWidth,
+  smoothedKinematics,
 } from './dynamics';
 import { makeStrokeOptions, resolveDynamics } from './options';
 import { lineStroke, randomStroke, rng } from './testUtil';
@@ -16,6 +20,12 @@ import { MAX_WIDTH_PX, MIN_WIDTH_PX, PRESET_NAMES, type RawPoint } from './types
 
 /** px/s で見て分かりやすい直線: n 点、1 点あたり stepPx、dtMs 間隔 → 速度 = stepPx / dtMs × 1000 */
 const line = (n: number, stepPx: number, dtMs: number): RawPoint[] => lineStroke(n, stepPx, dtMs);
+/** 各点の速さ [px/s] を指定して直線ストロークを作る (10ms 間隔) */
+const withSpeeds = (speeds: number[], dtMs = 10): RawPoint[] => {
+  let x = 100;
+  return speeds.map((v, i) => ({ x: (x += (v * dtMs) / 1000), y: 500, t: i * dtMs }));
+};
+const rampSpeeds = (from: number, to: number, n: number): number[] => Array.from({ length: n }, (_, i) => from + ((to - from) * i) / (n - 1));
 
 describe('dynamics', () => {
   it('Lean 定理4: EWMA は [0,1] を保存する', () => {
@@ -97,31 +107,84 @@ describe('dynamics', () => {
     for (const w of slow) expect(w).toBeGreaterThanOrEqual(floor - 1e-9);
   });
 
-  it('Rococo: 低速のトメは丸く残す (終端抜きなし = Velvet と同じ幅)', () => {
-    const rococo = computeWidths(line(30, 1, 30), makeStrokeOptions('Rococo'));
-    const velvet = computeWidths(line(30, 1, 30), makeStrokeOptions('Velvet'));
-    expect(rococo).toEqual(velvet);
+  it('MA3: 直近最大 3 点の可変ウィンドウ平均', () => {
+    expect(movingAverage3([3, 6, 9, 12])).toEqual([3, 4.5, 6, 9]);
+    expect(movingAverage3([])).toEqual([]);
   });
 
-  it('Rococo: 速く払うと終端が tipMinWidth まで細る (確定時のみ)', () => {
-    const o = makeStrokeOptions('Rococo');
-    const pts = line(24, 40, 8); // 5000px/s の払い
-    const fin = computeWidths(pts, o, { final: true });
-    const prev = computeWidths(pts, o, { final: false });
-    expect(fin[fin.length - 1]).toBeCloseTo(0.6, 6);
-    expect(prev[prev.length - 1]!).toBeGreaterThan(1);
-    // 抜きの対象外 (序盤) は両者同じ、抜きで太くなる点はない
-    expect(fin[0]).toBe(prev[0]);
-    fin.forEach((w, i) => expect(w).toBeLessThanOrEqual(prev[i]! + 1e-9));
+  it('キネマティクス: 等速では加速度・躍度がほぼ 0、加速では加速度が正。時刻が同じ点でも発散しない', () => {
+    const steady = smoothedKinematics(line(30, 10, 10)); // 1000 px/s
+    expect(steady.sv[29]).toBeCloseTo(1000, 3);
+    expect(Math.abs(steady.sa[29]!)).toBeLessThan(1e-6);
+    expect(Math.abs(steady.sj[29]!)).toBeLessThan(1e-6);
+    const accel = smoothedKinematics(withSpeeds(rampSpeeds(100, 2500, 30)));
+    expect(accel.sa[25]!).toBeGreaterThan(5000);
+    const same = smoothedKinematics([{ x: 0, y: 0, t: 5 }, { x: 10, y: 0, t: 5 }, { x: 20, y: 0, t: 5 }]);
+    for (const x of [...same.sv, ...same.sa, ...same.sj]) expect(Number.isFinite(x)).toBe(true);
+    expect(MIN_DT_SEC).toBe(0.008);
   });
 
-  it('Rococo: 抜く長さは min(全長×taperRatio, taperMaxPx)', () => {
-    const d = resolveDynamics('Rococo', { taperRatio: 0.5, taperMaxPx: 30, taperSpeedGate: 0 });
-    const pts = line(41, 10, 5); // 全長 400px
+  const rococo = makeStrokeOptions('Rococo');
+  const velvet = makeStrokeOptions('Velvet');
+
+  it('Rococo: 減速して止めたトメは丸く残す (ゲート ≈ 0 = Velvet とほぼ同じ幅)', () => {
+    const tome = withSpeeds(rampSpeeds(2500, 50, 30));
+    const w = computeWidths(tome, rococo);
+    const base = computeWidths(tome, velvet);
+    expect(w[w.length - 1]!).toBeGreaterThanOrEqual(base[base.length - 1]! * 0.95); // 先端まで細らず丸く残る
+    const k = smoothedKinematics(tome);
+    expect(rococoScores(k, 27, rococo.dynamics).aScore).toBeLessThan(0);
+    expect(rococoScores(k, 27, rococo.dynamics).gate).toBe(0);
+  });
+
+  it('Rococo: 加速して払うと終端が tipMinWidth まで細る', () => {
+    const flick = withSpeeds(rampSpeeds(100, 2500, 30));
+    const w = computeWidths(flick, rococo);
+    const base = computeWidths(flick, velvet);
+    expect(rococoScores(smoothedKinematics(flick), 27, rococo.dynamics).gate).toBe(1);
+    expect(w[w.length - 1]).toBeCloseTo(0.6, 6);
+    expect(w[0]).toBe(base[0]); // 抜きの対象外は不変
+    w.forEach((x, i) => expect(x).toBeLessThanOrEqual(base[i]! + 1e-9));
+  });
+
+  it('Rococo: 一定の速さで払うと、中間の強さ (0 < gate < 1) で先細りする', () => {
+    const steady = withSpeeds(Array.from({ length: 30 }, () => 1500));
+    const w = computeWidths(steady, rococo);
+    const base = computeWidths(steady, velvet);
+    const last = w[w.length - 1]!;
+    expect(last).toBeLessThan(base[29]! * 0.75);
+    expect(last).toBeGreaterThan(0.6 + 1);
+  });
+
+  it('Rococo: 描画中プレビューは、確定よりも弱く (liveRatio 倍) 先行して細る', () => {
+    const flick = withSpeeds(rampSpeeds(100, 2500, 30));
+    const fin = computeWidths(flick, rococo, { final: true });
+    const prev = computeWidths(flick, rococo, { final: false });
+    const base = computeWidths(flick, velvet);
+    const i = flick.length - 1;
+    expect(prev[i]!).toBeLessThan(base[i]!); // 先行して少し細る
+    expect(prev[i]!).toBeGreaterThan(fin[i]!); // ただし確定ほどは細らない
+    const live0 = computeWidths(flick, makeStrokeOptions('Rococo', { dynamics: { liveRatio: 0 } }), { final: false });
+    expect(live0).toEqual(base);
+  });
+
+  it('抜きのイージング指数は加速・躍度で 0.45〜1 の範囲で変わる', () => {
+    const d = rococo.dynamics;
+    const calm = rococoScores(smoothedKinematics(line(30, 10, 10)), 20, d);
+    const flick = rococoScores(smoothedKinematics(withSpeeds(rampSpeeds(100, 2500, 30))), 27, d);
+    expect(calm.power).toBeCloseTo(0.85, 2);
+    expect(flick.power).toBeLessThan(calm.power);
+    for (const p of [calm.power, flick.power]) {
+      expect(p).toBeGreaterThanOrEqual(0.45);
+      expect(p).toBeLessThanOrEqual(1);
+    }
+  });
+
+  it('抜く長さは min(全長×taperRatio, taperMaxPx)。区間より手前は不変', () => {
+    const d = resolveDynamics('Rococo', { taperRatio: 0.5, taperMaxPx: 30, velWeight: 1, accelWeight: 0, jerkWeight: 0, velRef: 50 });
+    const pts = line(41, 10, 5); // 全長 400px、2000px/s
     const widths = pts.map(() => 10);
-    const speeds = pointVelocities(pts);
-    const out = applyRococoTaper(pts, widths, speeds, d);
-    // 終端から 30px (3 区間) より手前は不変
+    const out = applyRococoTaper(pts, widths, smoothedKinematics(pts), d);
     expect(out.slice(0, 37)).toEqual(widths.slice(0, 37));
     expect(out[40]).toBeCloseTo(0.6, 6);
   });

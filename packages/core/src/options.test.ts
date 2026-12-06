@@ -23,10 +23,16 @@ describe('options', () => {
       speedRef: 3000,
       minMult: 0.3,
       swingMult: 1.4,
-      taperRatio: 0.32,
-      taperMaxPx: 55,
+      taperRatio: 0.36,
+      taperMaxPx: 65,
       tipMinWidth: 0.6,
-      taperSpeedGate: 420,
+      velWeight: 0.6,
+      accelWeight: 0.55,
+      jerkWeight: 0.25,
+      velRef: 650,
+      accelRef: 4000,
+      jerkRef: 80000,
+      liveRatio: 0.35,
     });
     expect(BUILTIN_DEFAULTS.Meteor).toMatchObject({ baseWidth: 6, smoothing: 3 });
     expect(BUILTIN_DEFAULTS.Meteor.dynamics).toMatchObject({
@@ -68,7 +74,7 @@ describe('options', () => {
   it('詳細設定 UI 用の MODEL_PARAM_KEYS は全モデルに定義され、Cobalt は空', () => {
     for (const m of PRESET_NAMES) expect(MODEL_PARAM_KEYS[m]).toBeDefined();
     expect(MODEL_PARAM_KEYS.Cobalt).toEqual([]);
-    expect(MODEL_PARAM_KEYS.Rococo).toContain('taperSpeedGate');
+    expect(MODEL_PARAM_KEYS.Rococo).toEqual(expect.arrayContaining(['velWeight', 'accelWeight', 'jerkWeight', 'velRef', 'accelRef', 'jerkRef', 'liveRatio']));
     expect(MODEL_PARAM_KEYS.Meteor).toContain('floorRatio');
   });
 });

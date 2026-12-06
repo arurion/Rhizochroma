@@ -65,8 +65,16 @@ export interface DynamicsParams {
   taperMaxPx: number;
   /** Rococo: 先端の幅 [px] */
   tipMinWidth: number;
-  /** Rococo: この速度 [px/s] 以上で払ったときだけ終端を抜く (低速のトメは丸く残す) */
-  taperSpeedGate: number;
+  /** Rococo 抜きゲート: 速さ・加速度・躍度スコアの重み (gate = clamp(Σ weight·score, 0, 1)) */
+  velWeight: number;
+  accelWeight: number;
+  jerkWeight: number;
+  /** Rococo 抜きゲート: スコアの基準。速さ [px/s]・加速度 [px/s²]・躍度 [px/s³] */
+  velRef: number;
+  accelRef: number;
+  jerkRef: number;
+  /** Rococo: 描画中プレビューで、その瞬間のゲートに掛けて先行して細らせる割合 (0..1) */
+  liveRatio: number;
 }
 
 export interface StrokeOptions {
