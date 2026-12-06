@@ -1,3 +1,4 @@
+/// <reference path="./opentype.js.d.ts" />
 import type { PathCommand } from '@rhizochroma/core';
 import { NOTDEF_KEY, glyphNameFor, isUnicodeScalar, parseGlyphKey, type Canvas, type Project } from '@rhizochroma/format';
 import * as otNamespace from 'opentype.js';

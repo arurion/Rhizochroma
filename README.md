@@ -35,7 +35,7 @@ Rhizochroma は、**手書きフォント制作**を主軸に、イラストの�
 packages/core      依存ゼロの純粋な輪郭計算エンジン (ブラウザ/Node 非依存)
 packages/format    非破壊プロジェクトデータ・履歴管理・ペンプリセット
 packages/exporter  Canvas2D / SVG / OpenType (.otf) 出力
-apps/studio        Vite + TypeScript の Web スタジオ        (Step 4)
+apps/studio        Vite + TypeScript の Web スタジオ (Tinted Glass UI)
 ```
 
 ## 開発状況
@@ -44,11 +44,19 @@ apps/studio        Vite + TypeScript の Web スタジオ        (Step 4)
 | --- | --- | --- |
 | 1 | モノレポ土台 + `core`: 入力フィルタ / ダイナミクス / Catmull-Rom 共線ガード / 閉パス輪郭 | 完了 |
 | 2 | `core` の確定調整 (実機の描き心地反映、px 基準) + `format`: Unicode / スキーマ / 書き順保持ストア / 位置復元 Undo / ペンプリセット保存 | 完了 |
-| 3 | `core/fitting` (Schneider) + `exporter` (SVG, Canvas2D, OpenType・非BMP の cmap format 12) | 実装済み (PR) |
-| 4 | `studio`: Tinted Glass 方針の UI | 未着手 |
+| 3 | `core/fitting` (Schneider) + `exporter` (SVG, Canvas2D, OpenType・非BMP の cmap format 12) | 完了 |
+| 4 | `studio`: Tinted Glass 方針の UI + GitHub Pages 公開 | 実装済み (PR) |
 | 5 | 拡張 (`sketchEdit` / `weightMorph` / `hinting`) | 未着手 |
 
 作業の引き継ぎ情報は [`docs/HANDOFF.md`](./docs/HANDOFF.md) にあります。
+
+## 試す
+
+`main` に反映されるたびに、スタジオが GitHub Pages へ公開されます (`.github/workflows/pages.yml`)。
+
+**https://arurion.github.io/Rhizochroma/**
+
+スマートフォン・タブレットのブラウザで開けます。文字を追加して、指・マウス・スタイラスで描き、書き順の確認やフォント (`.otf`) の書き出しまでできます。作業内容はブラウザ内 (IndexedDB) に自動保存されます。
 
 ## 開発
 
@@ -57,6 +65,8 @@ Node.js 20 以上が必要です。
 ```bash
 npm install
 npm run check   # 型チェック + テスト
+npm run dev     # スタジオを開発サーバーで起動
+npm run build   # 本番ビルド (apps/studio/dist)
 ```
 
 テストと型チェックは GitHub Actions (`.github/workflows/ci.yml`) でも毎回走ります。**手元に PC がなくても、PR のチェック結果で動作を確認できます。** スタジオ UI(Step 4)は、スマートフォン/タブレットの実機で試せるよう、GitHub Pages へのプレビュー公開を予定しています。

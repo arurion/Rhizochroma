@@ -1,0 +1,336 @@
+// @vitest-environment happy-dom
+import { MemoryStorage } from '@rhizochroma/format';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mountApp, type MountedApp } from './app';
+import { StudioController } from './controller';
+
+let mounted: MountedApp | null = null;
+let ctrl: StudioController;
+let root: HTMLElement;
+
+const tick = (ms = 40) => new Promise((r) => setTimeout(r, ms));
+const q = <T extends Element>(sel: string): T => {
+  const el = root.querySelector<T>(sel);
+  if (!el) throw new Error(`not found: ${sel}`);
+  return el;
+};
+
+function pointer(type: string, init: { id?: number; pointerType?: string; x?: number; y?: number; pressure?: number; button?: number } = {}): Event {
+  const base = { bubbles: true, cancelable: true, clientX: init.x ?? 0, clientY: init.y ?? 0, button: init.button ?? 0 };
+  const e = new MouseEvent(type, base);
+  Object.defineProperties(e, {
+    pointerId: { value: init.id ?? 1 },
+    pointerType: { value: init.pointerType ?? 'mouse' },
+    pressure: { value: init.pressure ?? 0.5 },
+  });
+  return e;
+}
+
+/** happy-dom はレイアウトしないので、紙とステージの矩形を固定する (紙 500px, ステージ 600px)。 */
+function fixLayout(): HTMLElement {
+  const paper = q<HTMLElement>('.paper');
+  paper.getBoundingClientRect = () => ({ left: 50, top: 50, width: 500, height: 500, right: 550, bottom: 550, x: 50, y: 50, toJSON: () => ({}) });
+  q<HTMLElement>('.stage').getBoundingClientRect = () => ({ left: 0, top: 0, width: 600, height: 600, right: 600, bottom: 600, x: 0, y: 0, toJSON: () => ({}) });
+  return q<HTMLElement>('.stage');
+}
+
+function stroke(stage: HTMLElement, id = 1, pointerType = 'mouse', y = 200): void {
+  stage.dispatchEvent(pointer('pointerdown', { id, pointerType, x: 100, y }));
+  for (let i = 1; i <= 6; i++) stage.dispatchEvent(pointer('pointermove', { id, pointerType, x: 100 + i * 40, y: y + i * 5 }));
+  stage.dispatchEvent(pointer('pointerup', { id, pointerType, x: 340, y: y + 30 }));
+}
+
+/** happy-dom の既定ビューポートは幅 1024px (= コンパクト判定) なので、明示的に切り替える。 */
+function setViewport(width: number): void {
+  (window as unknown as { happyDOM: { setViewport(v: { width: number; height: number }): void } }).happyDOM.setViewport({ width, height: 800 });
+}
+
+beforeEach(() => {
+  setViewport(1280);
+  document.body.innerHTML = '<div id="app"></div>';
+  document.documentElement.removeAttribute('data-glass');
+  root = document.getElementById('app')!;
+  ctrl = new StudioController({ presetStorage: new MemoryStorage(), prefsStorage: new MemoryStorage() });
+  mounted = mountApp(root, ctrl);
+});
+afterEach(() => {
+  mounted?.destroy();
+  mounted = null;
+});
+
+describe('Studio (スモーク: 実際にマウントして操作する)', () => {
+  it('マウントでき、ヘッダー・左右ペイン・キャンバスが揃い、標準 4 プリセットが並ぶ', () => {
+    expect(q('header.header')).toBeTruthy();
+    expect(root.querySelectorAll('.pane')).toHaveLength(2);
+    expect(q('.stage')).toBeTruthy();
+    expect(Array.from(root.querySelectorAll('.preset-row .row-main')).map((e) => e.textContent)).toEqual(['Velvet', 'Rococo', 'Meteor', 'Cobalt']);
+    expect(q('.title').textContent).toContain('.notdef');
+  });
+
+  it('文字を追加すると、サロゲートペアのまま一覧・タイトルに出て、選択される', () => {
+    const input = q<HTMLInputElement>('.pane-left input');
+    input.value = 'あ𠮷';
+    q<HTMLFormElement>('.pane-left form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    const keys = Array.from(root.querySelectorAll<HTMLElement>('.glyph-row')).map((r) => r.dataset.key);
+    expect(keys).toEqual(['.notdef', 'U+3042', 'U+20BB7']);
+    expect(q('.title').textContent).toContain('𠮷');
+    expect(q<HTMLElement>('.glyph-row.is-selected').dataset.key).toBe('U+20BB7');
+    expect(q('.pane-left .hint').textContent).toContain('2 文字を追加');
+  });
+
+  it('マウスで描くと 1 画が確定し、書き順リストに現れ、canvasPx が保存される。Undo ボタンで消える', async () => {
+    ctrl.addGlyphs('あ');
+    const stage = fixLayout();
+    stroke(stage);
+    await tick();
+    const strokes = ctrl.currentCanvas.strokes;
+    expect(strokes).toHaveLength(1);
+    expect(strokes[0]!.rawPoints.length).toBeGreaterThanOrEqual(7);
+    expect(strokes[0]!.rawPoints[0]!.x).toBeCloseTo(100, 0); // (100 − 50)/500 × 1000
+    expect(strokes[0]!.options.canvasPx).toBeGreaterThan(0);
+    expect(root.querySelectorAll('.stroke-row')).toHaveLength(1);
+    expect(q('.stroke-row .row-main').textContent).toBe('1 画目');
+    const undo = root.querySelector<HTMLButtonElement>('button[aria-label="元に戻す"]')!;
+    expect(undo.disabled).toBe(false);
+    undo.click();
+    expect(ctrl.currentCanvas.strokes).toHaveLength(0);
+    expect(root.querySelectorAll('.stroke-row')).toHaveLength(0);
+  });
+
+  it('紙の外から始めたストロークは無視される', () => {
+    ctrl.addGlyphs('あ');
+    const stage = fixLayout();
+    stage.dispatchEvent(pointer('pointerdown', { x: 10, y: 10 })); // 紙は 50..550
+    stage.dispatchEvent(pointer('pointerup', { x: 20, y: 20 }));
+    expect(ctrl.currentCanvas.strokes).toHaveLength(0);
+  });
+
+  it('スタイラス優先: 指とマウスでは描けず、ペンだけが描ける', () => {
+    ctrl.addGlyphs('あ');
+    const stage = fixLayout();
+    ctrl.setPrefs({ stylusOnly: true });
+    stroke(stage, 1, 'touch');
+    stroke(stage, 2, 'mouse');
+    expect(ctrl.currentCanvas.strokes).toHaveLength(0);
+    stroke(stage, 3, 'pen');
+    expect(ctrl.currentCanvas.strokes).toHaveLength(1);
+  });
+
+  it('スタイラス優先の切替は右ペインのスイッチと同期する', () => {
+    const sw = Array.from(root.querySelectorAll<HTMLElement>('.switch-row')).find((e) => e.textContent?.includes('スタイラス'))!;
+    expect(sw.getAttribute('aria-checked')).toBe('false');
+    sw.click();
+    expect(ctrl.prefs.stylusOnly).toBe(true);
+    expect(sw.getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('2 本指タップで Undo される (指で描いた直後の 1 画が消える)', () => {
+    ctrl.addGlyphs('あ');
+    const stage = fixLayout();
+    stroke(stage, 1, 'touch'); // 1 本指で描く
+    expect(ctrl.currentCanvas.strokes).toHaveLength(1);
+    stage.dispatchEvent(pointer('pointerdown', { id: 11, pointerType: 'touch', x: 200, y: 300 }));
+    stage.dispatchEvent(pointer('pointerdown', { id: 12, pointerType: 'touch', x: 260, y: 300 }));
+    stage.dispatchEvent(pointer('pointerup', { id: 11, pointerType: 'touch', x: 200, y: 300 }));
+    stage.dispatchEvent(pointer('pointerup', { id: 12, pointerType: 'touch', x: 260, y: 300 }));
+    expect(ctrl.currentCanvas.strokes).toHaveLength(0);
+  });
+
+  it('2 本目の指が触れたら、描きかけのストロークは確定せず破棄される', () => {
+    ctrl.addGlyphs('あ');
+    const stage = fixLayout();
+    stage.dispatchEvent(pointer('pointerdown', { id: 21, pointerType: 'touch', x: 200, y: 200 }));
+    stage.dispatchEvent(pointer('pointermove', { id: 21, pointerType: 'touch', x: 240, y: 210 }));
+    stage.dispatchEvent(pointer('pointerdown', { id: 22, pointerType: 'touch', x: 300, y: 300 }));
+    stage.dispatchEvent(pointer('pointermove', { id: 22, pointerType: 'touch', x: 400, y: 300 }));
+    stage.dispatchEvent(pointer('pointerup', { id: 21, pointerType: 'touch', x: 240, y: 210 }));
+    stage.dispatchEvent(pointer('pointerup', { id: 22, pointerType: 'touch', x: 400, y: 300 }));
+    expect(ctrl.currentCanvas.strokes).toHaveLength(0);
+    expect(root.querySelector('.fit-btn')!.hasAttribute('hidden')).toBe(false); // ピンチでビューが動いた
+  });
+
+  it('ペンで描いている間は、手のひら (touch) を無視する', () => {
+    ctrl.addGlyphs('あ');
+    const stage = fixLayout();
+    stage.dispatchEvent(pointer('pointerdown', { id: 1, pointerType: 'pen', x: 100, y: 200 }));
+    stage.dispatchEvent(pointer('pointerdown', { id: 9, pointerType: 'touch', x: 300, y: 300 }));
+    stage.dispatchEvent(pointer('pointermove', { id: 1, pointerType: 'pen', x: 200, y: 220 }));
+    stage.dispatchEvent(pointer('pointerup', { id: 1, pointerType: 'pen', x: 300, y: 240 }));
+    expect(ctrl.currentCanvas.strokes).toHaveLength(1);
+  });
+
+  it('書き順リスト: 隠す・削除・ホバー・選択が動き、選択行にだけ並べ替えが出る', () => {
+    ctrl.addGlyphs('あ');
+    const stage = fixLayout();
+    stroke(stage, 1, 'mouse', 150);
+    stroke(stage, 2, 'mouse', 300);
+    expect(root.querySelectorAll('.stroke-row')).toHaveLength(2);
+    expect(q('.stroke-row.is-selected .row-main').textContent).toBe('2 画目'); // 直前に描いた画が選択される
+    const first = root.querySelectorAll<HTMLElement>('.stroke-row')[0]!;
+    first.dispatchEvent(new Event('pointerenter'));
+    expect(ctrl.hoverStrokeId).toBe(Number(first.dataset.id));
+    first.dispatchEvent(new Event('pointerleave'));
+    expect(ctrl.hoverStrokeId).toBeNull();
+    first.querySelector<HTMLButtonElement>('button[aria-label="この画を隠す"]')!.click();
+    expect(ctrl.currentCanvas.strokes[0]!.visible).toBe(false);
+    root.querySelectorAll<HTMLElement>('.stroke-row')[0]!.querySelector<HTMLButtonElement>('button[aria-label="この画を削除"]')!.click();
+    expect(ctrl.currentCanvas.strokes).toHaveLength(1);
+  });
+
+  it('プリセットを選ぶと作業パネルが切り替わり、太さを動かすと「変更あり」が出て、元に戻せる', () => {
+    const rows = () => Array.from(root.querySelectorAll<HTMLElement>('.preset-row'));
+    rows().find((r) => r.textContent?.includes('Meteor'))!.click();
+    expect(ctrl.pen.model).toBe('Meteor');
+    expect(rows().find((r) => r.classList.contains('is-selected'))!.textContent).toContain('Meteor');
+    const range = root.querySelector<HTMLInputElement>('.pane-right .slider input')!; // 太さ
+    range.value = '20';
+    range.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(ctrl.pen.baseWidth).toBe(20);
+    expect(root.querySelector('.preset-row .tag')?.textContent).toBe('変更あり');
+    expect(ctrl.currentPreset.baseWidth).toBe(6); // 標準プリセット自体は変わらない
+    q<HTMLButtonElement>('.reset-btn').click();
+    expect(ctrl.pen.baseWidth).toBe(6);
+  });
+
+  it('作業パネルには詳細係数のスライダーが無い (太さと手ブレ補正の 2 本だけ。SPEC §5.3)', () => {
+    expect(root.querySelectorAll('.pane-right .slider')).toHaveLength(2);
+  });
+
+  it('詳細設定: 標準プリセットでは「上書き」「削除」が出ない。保存すると出て、削除もできる', () => {
+    q<HTMLButtonElement>('.pane-foot .btn').click();
+    const modal = q('.modal');
+    expect(modal.hasAttribute('hidden')).toBe(false);
+    const btn = (label: string) => Array.from(modal.querySelectorAll<HTMLButtonElement>('.btn')).find((b) => b.textContent?.includes(label))!;
+    expect(btn('このプリセットに上書き').hidden).toBe(true);
+    expect(btn('このプリセットを削除').hidden).toBe(true);
+    expect(modal.querySelectorAll('.params .slider')).toHaveLength(4); // Velvet: speedRef, initialSpeed, minMult, swingMult
+
+    const name = modal.querySelector<HTMLInputElement>('input.text-input')!;
+    name.value = '自分の筆';
+    btn('名前を付けて保存').click();
+    expect(ctrl.currentPreset.name).toBe('自分の筆');
+    expect(btn('このプリセットに上書き').hidden).toBe(false);
+    expect(btn('このプリセットを削除').hidden).toBe(false);
+    expect(Array.from(root.querySelectorAll('.preset-row .row-main')).map((e) => e.textContent)).toContain('自分の筆');
+
+    (window as unknown as { confirm: () => boolean }).confirm = () => true; // happy-dom には confirm が無い
+    btn('このプリセットを削除').click();
+    expect(ctrl.library.some((p) => p.name === '自分の筆')).toBe(false);
+  });
+
+  it('詳細設定: 同名の保存はエラー文を出す。Escape で閉じる', () => {
+    q<HTMLButtonElement>('.pane-foot .btn').click();
+    const modal = q('.modal');
+    const name = modal.querySelector<HTMLInputElement>('input.text-input')!;
+    name.value = 'Velvet';
+    Array.from(modal.querySelectorAll<HTMLButtonElement>('.btn')).find((b) => b.textContent?.includes('名前を付けて保存'))!.click();
+    expect(modal.querySelector('.msg')!.textContent).toContain('標準プリセットと同じ名前');
+    modal.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(modal.hasAttribute('hidden')).toBe(true);
+  });
+
+  it('ガラス効果をオフにすると data-glass=off になり (不透明の等価色へ縮退)、設定は保存される', () => {
+    expect(document.documentElement.dataset.glass).toBe('on');
+    q<HTMLButtonElement>('.pane-foot .btn').click();
+    const glass = Array.from(root.querySelectorAll<HTMLElement>('.modal .switch-row')).find((e) => e.textContent?.includes('ガラス効果'))!;
+    glass.click();
+    expect(ctrl.prefs.glass).toBe(false);
+    expect(document.documentElement.dataset.glass).toBe('off');
+  });
+
+  it('X-Ray とガイドを切り替えるとオーバーレイが描かれる', async () => {
+    ctrl.addGlyphs('あ');
+    const stage = fixLayout();
+    stroke(stage);
+    await tick();
+    expect(root.querySelectorAll('.guides .guide').length).toBeGreaterThan(0); // 既定: EM 枠 + ベースライン
+    expect(root.querySelectorAll('.xray *')).toHaveLength(0);
+    root.querySelector<HTMLButtonElement>('button[aria-label^="X-Ray"]')!.click();
+    await tick();
+    expect(root.querySelectorAll('.xray-outline')).toHaveLength(1);
+    expect(root.querySelectorAll('.xray-anchor').length).toBeGreaterThan(2);
+    const guides = Array.from(root.querySelectorAll<HTMLElement>('.pane-right .switch-row')).find((e) => e.textContent?.startsWith('ガイド'))!;
+    guides.click(); // オフ
+    await tick();
+    expect(root.querySelectorAll('.guides .guide')).toHaveLength(0);
+  });
+
+  it('書き順アニメーション: 再生ボタンで始まり、止められる。画が無いときは再生しない', async () => {
+    const play = () => q<HTMLButtonElement>('.play-btn');
+    expect(play().disabled).toBe(true);
+    ctrl.addGlyphs('あ');
+    const stage = fixLayout();
+    stroke(stage, 1, 'mouse', 150);
+    stroke(stage, 2, 'mouse', 300);
+    expect(play().disabled).toBe(false);
+    play().click();
+    expect(play().getAttribute('aria-label')).toBe('再生を止める');
+    play().click();
+    expect(play().getAttribute('aria-label')).toBe('書き順を再生');
+    await tick();
+  });
+
+  it('ズームしたあと「表示位置を戻す」で元に戻り、Ctrl+ホイールはブラウザ拡大を抑止する', () => {
+    const stage = fixLayout();
+    const fit = q<HTMLButtonElement>('.fit-btn');
+    expect(fit.hidden).toBe(true);
+    const ctrlWheel = (init: WheelEventInit): WheelEvent => {
+      const e = new WheelEvent('wheel', { cancelable: true, bubbles: true, ...init });
+      Object.defineProperty(e, 'ctrlKey', { value: true }); // happy-dom は ctrlKey を無視する
+      return e;
+    };
+    const wheel = ctrlWheel({ deltaY: -80, clientX: 300, clientY: 300 });
+    stage.dispatchEvent(wheel);
+    expect(wheel.defaultPrevented).toBe(true);
+    expect(fit.hidden).toBe(false);
+    expect(q<HTMLElement>('.paper').style.transform).toContain('scale(');
+    fit.click();
+    expect(fit.hidden).toBe(true);
+    const onWindow = ctrlWheel({ deltaY: 10 });
+    window.dispatchEvent(onWindow);
+    expect(onWindow.defaultPrevented).toBe(true);
+  });
+
+  it('文字ボタンは広い画面では左ペインの折りたたみ、設定は保存される', () => {
+    const btn = root.querySelector<HTMLButtonElement>('button[aria-label="文字"].nav-btn')!;
+    btn.click();
+    expect(ctrl.prefs.leftCollapsed).toBe(true);
+    expect(q<HTMLElement>('.app').dataset.leftCollapsed).toBe('true');
+    btn.click();
+    expect(q<HTMLElement>('.app').dataset.leftCollapsed).toBe('false');
+  });
+
+  it('コンパクト表示: 文字は左から、道具/画数は右から出て、スクリムか文字の選択で閉じる (トリガーと出現方向の一致)', () => {
+    setViewport(800);
+    mounted!.destroy();
+    mounted = mountApp(root, ctrl);
+    const app = q<HTMLElement>('.app');
+    const scrim = q<HTMLElement>('.drawer-scrim');
+    expect(app.dataset.compact).toBe('true');
+    expect(app.dataset.drawer).toBe('none');
+    expect(scrim.hidden).toBe(true);
+    expect(q('.pane-left').hasAttribute('inert')).toBe(true);
+
+    root.querySelector<HTMLButtonElement>('button[aria-label="文字"].nav-btn')!.click();
+    expect(app.dataset.drawer).toBe('left');
+    expect(scrim.hidden).toBe(false);
+    expect(q('.pane-left').hasAttribute('inert')).toBe(false);
+    expect(q('.pane-right').hasAttribute('inert')).toBe(true);
+
+    ctrl.addGlyphs('あ');
+    root.querySelector<HTMLElement>('.glyph-row[data-key="U+3042"]')!.click(); // 選ぶと閉じる
+    expect(app.dataset.drawer).toBe('none');
+
+    root.querySelector<HTMLButtonElement>('button[aria-label="道具と画数"].nav-btn')!.click();
+    expect(app.dataset.drawer).toBe('right');
+    scrim.click();
+    expect(app.dataset.drawer).toBe('none');
+  });
+
+  it('描いた直後の 1 画は、書き順リストで選択表示される', () => {
+    ctrl.addGlyphs('あ');
+    const stage = fixLayout();
+    stroke(stage);
+    expect(q('.stroke-row.is-selected .row-main').textContent).toBe('1 画目');
+  });
+});

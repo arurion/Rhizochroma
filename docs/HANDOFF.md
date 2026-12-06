@@ -3,29 +3,37 @@
 > 別セッションへ引き継ぐときは、まずこのファイルと `SPEC.md` を読むこと。
 > **作業のたびに「現在の状態」「次にやること」「決定事項」を更新してコミットする。**
 
-最終更新: Step 3 完了・マージ済み (PR #3)。次は Step 4
+最終更新: Step 4 完了・マージ済み (PR #4)。次は Step 5 と Android 実機確認
 
 ## 現在の状態
 
-- **Step 1 完了・マージ済み** (PR #1): モノレポ土台、CI、README、`packages/core` の初版。
-- **Step 2 完了・マージ済み** (PR #2): `core` の実機確定調整 + `packages/format` (unicode / store / presets / schema / serializer)。
-- **Step 3 完了・マージ済み** (PR #3、ブランチ `step3/exporter-and-fitting`)。
-  - `core/fitting.ts`: Schneider 三次ベジェフィッティング (`fitClosedPolygon` / `simplifyOutline`)。`buildStrokeOutline(..., { simplify: true })` で接続。
-  - `packages/exporter` 新設: `svg.ts` / `canvas2d.ts` / `opentype.ts`。
-  - `ProjectStore` の `cachedOutline` は常に簡略化済み (`final: true, simplify: true`)。
-- テスト: `npm run check` (型チェック + vitest 148 件)。CI も同じコマンド。`typecheck` は各 workspace の `typecheck` スクリプトを呼ぶ形に変更した (新パッケージを足したら package.json に `typecheck` を書くだけでよい)。
+- **Step 1〜3 完了・マージ済み** (PR #1〜#3): core / format / exporter。
+- **Step 4 完了・マージ済み** (PR #4、ブランチ `step4/studio`)。
+  - `apps/studio` 新設 (Vite + TypeScript、フレームワーク無し)。`controller.ts` (状態と操作、DOM 非依存) / `canvasView.ts` (描画・ジェスチャ・ガイド・X-Ray・アニメーション) / `panels.ts` / `settings.ts` / `app.ts` (組み立て) / `styles.css`。
+  - **GitHub Pages 公開**: `.github/workflows/pages.yml` (`main` への push で `npm run check` → ビルド → デプロイ)。Pages は API で有効化済み (ビルド方式: GitHub Actions)。URL: **https://arurion.github.io/Rhizochroma/**。CI (`ci.yml`) にも `npm run build` を追加。
+- テスト: `npm run check` (型チェック + vitest 約 205 件)。studio は happy-dom で**アプリ全体を実際にマウントして操作するスモークテスト**を含む。
 
-## 次にやること (Step 4: `apps/studio`)
+## 次にやること
 
-詳細は SPEC §5。以下は実装順の提案。
+### A. Android 実機での確認 (ユーザー。Node/happy-dom では検証できない項目)
 
-1. **土台**: `apps/studio` を Vite + TypeScript で新設 (`package.json` に `typecheck` / `build` / `dev` を用意、`@rhizochroma/*` を依存に)。**GitHub Pages へのプレビュー公開ワークフローを最初に入れる** (`.github/workflows/pages.yml`、`actions/deploy-pages`)。ユーザーは Android 端末のみなので、**実機で触れることが最優先**。ビルドは CI で完結させる。Vite の `base` はリポジトリ名 (`/Rhizochroma/`) にする。
-2. **描画ループ**: `LayeredCanvas` (exporter) で 2 層キャンバス。Pointer Events (`getCoalescedEvents`)、`touch-action: none`、`setPointerCapture`。描画中は `buildStrokeOutline(raw, options, { final: false })` を preview 層へ、離したら `store.addStroke` (確定、Rococo の終端抜きと簡略化が掛かる)。**`canvasPx` (キャンバス一辺の CSS px) を必ず `presetToStrokeOptions` に渡す**。`rawPoints` は EM 座標 (0..1000) へ変換して保存する。
-3. **ペン設定 UI** (SPEC §5.3): 作業パネルは「プリセット選択 (標準 + マイプリセット)・太さ・手ブレ補正」のみ。詳細係数と「プリセット保存/上書き/削除」は設定モーダルへ (`MODEL_PARAM_KEYS` / `DYNAMICS_RANGES` でスライダーを生成)。永続化は `loadPresetLibrary(localStorage)` / `savePresetLibrary`。
-4. **グリフ一覧・書き順リスト・Undo/Redo・自動保存** (`Autosaver` + `createIndexedDbBackend`)。IndexedDB は **Android Chrome 実機で要確認**。
-5. **書き出し**: SVG / `.otf` (`buildFontBuffer`) のダウンロード。**ブラウザの `FontFace` API で `.otf` を読み戻して、非BMP文字が `.notdef` にならないことを実機で確認する** (SPEC §4。Node の単体テストでは opentype.js と fontTools での検証までしか済んでいない)。
-6. デザインは `tinted-glass-ui-philosophy` スキルと SPEC §5.1 の調整弁に従う。Unicode 絵文字は使わない (インライン SVG)。
-7. その後 Step 5 (`sketchEdit` / `weightMorph` / `hinting`、SPEC §3.3)。
+Pages の URL を Android Chrome (スマートフォン・タブレット) で開いて確認する。**結果をもらったら、不具合は優先して直す。**
+
+1. **描き心地**: Velvet / Rococo / Meteor / Cobalt で描いて、確定した係数どおりの感触か。Rococo の払い (終端抜き) は確定時 (指を離した瞬間) にだけ付く。
+2. **スタイラス**: 「スタイラス優先」をオンにして、ペンだけで描け、指ではパン・ピンチ・2 本指タップ Undo になるか。手のひらが触れても線が乱れないか。
+3. **自動保存**: 描いたあとページを再読み込みして、内容が復元されるか (IndexedDB は実機未検証)。詳細設定の「書き出しと保存」に保存状態が出る。
+4. **フォントの読み戻し**: 詳細設定の「書き出したフォントを読み戻して確認」で、`𠮷` や `😀` など非 BMP を含む全文字が「対応」になるか (`FontFace` による確認)。`.otf` を書き出して、端末にインストールした場合の見え方も。
+5. **ドロワー**: 狭い画面で「文字」が左から、「道具/画数」が右から出るか。ノッチ・ジェスチャバーに被らないか (safe-area)。
+6. **ガラス効果**: 透けと文字の読みやすさ。設定でオフにしたときの見た目。
+7. 気づいた使いにくさ (ボタンの大きさ、ペイン幅、キャンバスの余白など)。
+
+### B. Step 5 (拡張機能、SPEC §3.3)
+
+1. `core/sketchEdit.ts`: 既存ストロークの一部を新しい軌跡で上書きする。弧長区間の特定、太さエンベロープのリパラメータ化 (SPEC §3.3-A)。UI は書き順リストの選択行から「この画を部分修正」。
+2. `core/weightMorph.ts`: 全体の Bold / Light 生成と自己交差除去。幅は w_min > 0 にクランプ (SPEC §3.3-B)。
+3. `exporter/hinting.ts`: フォント書き出し時の簡易グリッドフィッティング (SPEC §3.3-C)。
+4. (拡張フェーズ) `webglLoopBlinn.ts` (SPEC §3.3-D)。
+5. それぞれ Lean 4 の不変条件が増えるなら SPEC §6 へ追記。
 
 ## 設計上の決定・仮定
 
@@ -49,7 +57,7 @@
 - 検証 (`validateProject`) は、構造の誤りは errors、補正できるもの (`.notdef` 欠落、`nextStrokeId` 不足、閉じていない `cachedOutline`、`mode` の食い違い、`dynamics` の欠落/範囲外) は warnings で直して通す。
 - **ペンプリセット**: 標準 4 種 = ID 1〜4 (Velvet, Rococo, Meteor, Cobalt)、カスタム ID ≥ 1000。名前は NFC 正規化・前後空白除去・1〜40 文字・大文字小文字無視で一意。保存キー `rhizochroma.penPresets.v1` (`{version:1, presets}`)、カスタムのみ保存。読み込みは例外を出さず標準 4 種にフォールバック。取り込み (`mergeImportedPresets`) は冪等 (同じ係数で同名、または自動改名された名前は追加しない)。
 - 自動保存は `Autosaver` (debounce・直列化・失敗は `onError`) と `createIndexedDbBackend` (ブラウザ専用の薄い層、Node のテスト対象外)。**IndexedDB バックエンドは実機未検証** (Step 4 で Android Chrome 上で確認すること)。
-- パッケージ管理は npm workspaces。`packages/format` は DOM 型 (IndexedDB) のため `lib: ["ES2022", "DOM"]`。`packages/exporter` も `format` のソースを型チェックするので同じく DOM を入れている。
+- パッケージ管理は npm workspaces (`apps/*` と `packages/*`)。`npm run typecheck` / `npm run build` は各 workspace のスクリプトを呼ぶ。`packages/format` は DOM 型 (IndexedDB) のため `lib: ["ES2022", "DOM"]`。`packages/exporter` も `format` のソースを型チェックするので同じく DOM を入れている。
 
 ### fitting / exporter (Step 3)
 - **fitting**: 閉じた輪郭を折れ線へ展開 → 折れ角 55° 以上をコーナーとして区切る (0/1 個のときは滑らかな区切りを補う。始点と終点が一致する退化を避けるため) → 区間ごとに Schneider (最大 4 回の再パラメータ化、誤差は二乗距離で比較) → 制御点のずれが許容誤差の 10% 以下なら `L`。`simplifyTolerance` は EM 単位 (既定 0.8)。実測: コマンド数は約 16〜21% に減り、最大誤差 0.799 EM (許容 0.8 以内)。
@@ -63,6 +71,21 @@
 - **SVG**: EM スクエアの `viewBox="0 0 1000 1000"`、ストロークごとに 1 つの `<path>`。色は `#hex` か英字の色名のみ通し、それ以外は黒 (属性への注入防止)。`cachedOutline` が無ければ確定モードで再構築。
 - **Canvas2D** (`LayeredCanvas`): DOM 非依存の最小インターフェース (`CanvasLike` / `Ctx2DLike`) で、テストは記録型の偽コンテキストで行う。描画中は preview 層だけ、確定層はストローク/ホバー変更時だけ再描画。バッファ一辺は `computeBufferSize` で DPR 上限 3・最大面積 8,388,608 px² にクランプ (SPEC §5.2)。
 
+### studio (Step 4)
+- **フレームワーク無し** (Vite + TypeScript + 小さな `h()` ヘルパ)。依存は vite / happy-dom (devDependencies) のみ。UI の状態は `StudioController` に集約し、DOM から独立してテストできる。
+- **作業コピーのペン**: プリセットを選ぶと、そのプリセットの値で「作業コピー」(`PenState`) が作られる。作業パネルの太さ・手ブレ補正、詳細設定の係数は作業コピーだけを変え、プリセット自体は変えない。保存は詳細設定から明示的に。選択行に「変更あり」が出る。ストロークの `options` は描いた時点の作業コピーで自己完結。
+- **標準プリセットの保護**: 詳細設定では、標準プリセット選択中は「上書き」「削除」を出さない (SPEC §5.3)。コントローラ側でも `builtin-protected` で拒否する。
+- **`canvasPx` = ズーム 100% 時の紙の一辺 (CSS px)** (ズームに依存しない。理由: 拡大して描いても太さと速度の評価が変わらないようにするため)。変えたくなったら `canvasView.ts` の `penOptions(this.#size)` と `commitStroke(raw, this.#size)`。
+- **今のペンを既存の 1 画へ適用** (`applyPenToStroke`): 描いた時点の `canvasPx` のまま `options` だけ差し替える。Undo 可。書き順リストの選択行のチェックボタン。
+- **入力ガード**: スタイラス優先 ON は `pointerType === 'pen'` のみ描画 (マウスも描かない: SPEC 通り)。指 1 本パン、2 本指ピンチ、2 本指タップ Undo は `gestures.ts` (`TouchNavigator`、DOM 非依存で単体テスト済み)。OFF のとき 2 本目の指が触れたら描きかけは破棄 (確定しない)。ペンで描画中は他のポインタを無視。
+- **筆圧**: ペンは `pressure > 0` のとき、指は 0.5 / 1 以外の値のときだけ `p` として保存する (固定値は無視される)。
+- **ハイライト**: キャンバス上で強調されるのは、書き順リストでホバー (マウス) / 押下中 (指) の画だけ。確定直後の画を強調し続けることはしない。
+- **再解像度化**: ズーム確定後 180ms でバッファを `dpr × zoom` (最大 6、面積上限 8,388,608 px²) で作り直す。ジェスチャ中は CSS 拡大のまま。
+- **自動保存**: `StudioController` が `Autosaver` (1.2 秒デバウンス) を持ち、保存状態 (`pending / saving / saved / error`) を通知する。ページを隠す/離れるとき (`visibilitychange` / `pagehide`) に `flush`。起動時は `backend.load()` → `restore()`。プリセットは `localStorage`、表示設定 (`prefs`) も `localStorage`。`localStorage` が使えない環境はメモリに退避。
+- **レイアウト**: 広い画面 (> 1024px) は 3 ペイン (左右は折りたたみ可、設定は保存)。狭い画面はドロワー (`inert` で閉じている間のフォーカスを防ぐ)。ガラス効果は `<html data-glass="on|off">` で切替 (CSS は縮退条件 3 通りを同じ規則で持つ)。反射縞・屈折・霜・ポインタ発光は採用しない (SPEC §5.1)。
+- **既知の制約・割り切り**: ① 文字 (グリフ) の削除・並べ替えは未実装 (SPEC に要件なし)。② ストロークのドラッグ並べ替えは無く、上下ボタンで 1 つずつ動かす。③ 描画中のプレビューは毎フレーム全点から再構築する (数百点までは軽い。長大なストロークでは重くなりうる)。④ `getCoalescedEvents` が無いブラウザでは通常のイベントのみ。⑤ 印刷用 CSS は未対応。
+- **テスト方針**: DOM を使う部分は happy-dom。happy-dom はレイアウトしないので、紙とステージの矩形をテスト内で固定している。`WheelEvent` が `ctrlKey` を無視する、`window.confirm` が無い、既定ビューポートが幅 1024px (= コンパクト判定) などの環境差はテスト側で吸収している。
+
 ### SPEC / Lean
 - **「179文字」は誤記 → 173 文字に訂正済み** (アナグラム詩と文字構成が完全一致することを実測で確認)。
 - ユーザー提供の追加 Lean (`RhizochromaAdditions`) を §6.2 にそのまま追記。**主定理は 6 つ (11〜16)** で、補題が 3 つ (`deletePreset_mem_subset`, `upsert_mem_id_exists`, `div1000_bounds_add`)。依頼文では「11〜15」とあったが、主定理を数えると 11〜16 になるので 16 まで番号を振った。**Lean は本環境では再実行していない** (ユーザー側で v4.36.0 警告ゼロ確認済みとのこと)。
@@ -72,7 +95,7 @@
 
 - **手元の端末は Android のスマートフォンとタブレットのみ** (PC なし)。
   - 検証は **GitHub Actions (CI) を主**にする。PR のチェック結果でテストの合否を確認できる。
-  - Step 4 では **GitHub Pages へのプレビュー公開** (Actions 経由) を入れて、実機で試せるようにする。ビルドは CI 側で完結させる。
+  - **GitHub Pages で公開済み** (Step 4)。URL: https://arurion.github.io/Rhizochroma/ 。ビルドは CI 側で完結。
   - studio UI は Pointer Events (指・スタイラス)、`touch-action: none`、Android Chrome のスクロール・拡大の干渉対策、筆圧が固定値で来るデバイスへの配慮を最初から入れる。
   - ペン設定 UI の配置ルールは SPEC §5.3: 作業パネルは「プリセット選択・太さ・手ブレ補正」のみ。詳細係数スライダーと「現在の設定をプリセット保存」は設定画面/詳細設定モーダルへ。
 
