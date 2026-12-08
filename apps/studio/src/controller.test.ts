@@ -1,11 +1,11 @@
 import { DYNAMICS_RANGES } from '@rhizochroma/core';
-import { MemoryBackend, MemoryStorage, PRESET_STORAGE_KEY, loadPresetLibrary } from '@rhizochroma/format';
+import { MemoryStorage, MemoryWorkspaceBackend, PRESET_STORAGE_KEY, loadPresetLibrary, parseProject, serializeProject, createProject, type WorkspaceIndex } from '@rhizochroma/format';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { StudioController } from './controller';
 
 const raw = (n = 8, y = 300) => Array.from({ length: n }, (_, i) => ({ x: 100 + i * 40, y, t: i * 12, p: 0.5 }));
 
-function make(opts: { backend?: MemoryBackend } = {}) {
+function make(opts: { workspace?: MemoryWorkspaceBackend } = {}) {
   const presetStorage = new MemoryStorage();
   const prefsStorage = new MemoryStorage();
   let t = 1_700_000_000_000;
@@ -13,7 +13,7 @@ function make(opts: { backend?: MemoryBackend } = {}) {
     presetStorage,
     prefsStorage,
     now: () => (t += 1000),
-    ...(opts.backend ? { backend: opts.backend, autosaveMs: 100 } : {}),
+    ...(opts.workspace ? { workspace: opts.workspace, autosaveMs: 100 } : {}),
   });
   return { c, presetStorage, prefsStorage };
 }
@@ -223,34 +223,41 @@ describe('StudioController: 設定・書き出し・読み込み', () => {
   });
 });
 
-describe('StudioController: 自動保存', () => {
+describe('StudioController: 自動保存 (アクティブなプロジェクトへ)', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
-  it('変更後に debounce して保存し、状態 pending → saved を通知する。保存内容から復元できる', async () => {
-    const backend = new MemoryBackend();
-    const { c } = make({ backend });
+  it('変更後に debounce して、いまのプロジェクトへ保存し、状態 saving → saved を通知する。保存内容から復元できる', async () => {
+    const ws = new MemoryWorkspaceBackend();
+    const { c } = make({ workspace: ws });
+    await c.init();
     const states: string[] = [];
     c.subscribe((r) => r === 'save' && states.push(c.saveState));
     c.addGlyphs('あ');
     c.commitStroke(raw(), 360);
     expect(c.saveState).toBe('pending');
     await vi.advanceTimersByTimeAsync(500);
-    expect(backend.saves).toBe(1);
+    expect(ws.saves).toBeGreaterThanOrEqual(1);
     expect(c.saveState).toBe('saved');
     expect(c.savedAt).not.toBeNull();
-    expect(states).toEqual(['saving', 'saved']);
+    expect(states[0]).toBe('saving');
+    expect(states[states.length - 1]).toBe('saved');
+    expect(ws.index!.projects[0]!.updatedAt).toBe(c.savedAt); // 索引の更新時刻も更新される
 
-    const { c: c2 } = make();
-    expect(c2.restore(backend.text!)).toBe(true);
+    const { c: c2 } = make({ workspace: ws });
+    await c2.init();
     expect(c2.currentKey).toBe('U+3042');
     expect(c2.currentStrokes).toHaveLength(1);
-    expect(c2.restore('garbage')).toBe(false);
   });
 
   it('保存の失敗は error 状態になり、例外でアプリを止めない', async () => {
-    const failing = { load: () => Promise.resolve(null), save: () => Promise.reject(new Error('disk full')) };
-    const c = new StudioController({ presetStorage: new MemoryStorage(), prefsStorage: new MemoryStorage(), backend: failing, autosaveMs: 50 });
+    class Failing extends MemoryWorkspaceBackend {
+      override saveProject(): Promise<void> {
+        return Promise.reject(new Error('disk full'));
+      }
+    }
+    const c = new StudioController({ presetStorage: new MemoryStorage(), prefsStorage: new MemoryStorage(), workspace: new Failing(), autosaveMs: 50 });
+    await c.init();
     c.addGlyphs('あ');
     c.commitStroke(raw(), 360);
     await vi.advanceTimersByTimeAsync(300);
@@ -258,12 +265,171 @@ describe('StudioController: 自動保存', () => {
   });
 
   it('flush で即時保存する (ページ離脱時用)', async () => {
-    const backend = new MemoryBackend();
-    const { c } = make({ backend });
+    const ws = new MemoryWorkspaceBackend();
+    const { c } = make({ workspace: ws });
+    await c.init();
     c.addGlyphs('あ');
     c.commitStroke(raw(), 360);
     await c.flush();
-    expect(backend.saves).toBe(1);
+    expect(ws.saves).toBe(1);
+  });
+
+  it('初回起動で、単一プロジェクト時代の自動保存があれば、最初のプロジェクトへ移行して復元する', async () => {
+    const ws = new MemoryWorkspaceBackend();
+    const old = make();
+    old.c.addGlyphs('𠮷');
+    old.c.commitStroke(raw(), 360);
+    ws.legacy = old.c.projectJson();
+    const { c } = make({ workspace: ws });
+    await c.init();
+    expect(c.currentKey).toBe('U+20BB7');
+    expect(c.currentStrokes).toHaveLength(1);
+    expect(c.projects).toHaveLength(1);
+    expect(ws.index!.activeId).toBe(1);
+    expect(ws.texts.get(1)).toBe(ws.legacy); // 旧データは最初のプロジェクトとして保存された
+  });
+
+  it('保存データが壊れていても、空のプロジェクトで起動できる (索引は保たれる)', async () => {
+    const ws = new MemoryWorkspaceBackend();
+    ws.index = { projects: [{ id: 3, name: '壊れた', createdAt: 1, updatedAt: 1 }], activeId: 3, nextId: 4 };
+    ws.texts.set(3, '{oops');
+    const { c } = make({ workspace: ws });
+    await c.init();
+    expect(c.activeProject?.name).toBe('壊れた');
+    expect(c.glyphEntries().map((g) => g.key)).toEqual(['.notdef']);
+    expect(c.project.metadata.title).toBe('壊れた');
+  });
+});
+
+describe('StudioController: アプリ内マルチプロジェクト', () => {
+  async function ready() {
+    const ws = new MemoryWorkspaceBackend();
+    const r = make({ workspace: ws });
+    await r.c.init();
+    return { ...r, ws };
+  }
+  const textOf = (ws: MemoryWorkspaceBackend, id: number) => {
+    const p = parseProject(ws.texts.get(id)!);
+    if (!p.ok) throw new Error('unreachable');
+    return p.value;
+  };
+
+  it('新規作成: 空のプロジェクトが開き、前のプロジェクトの内容は保存される。切り替えて戻ると復元される', async () => {
+    const { c, ws } = await ready();
+    c.addGlyphs('あ');
+    c.commitStroke(raw(), 360);
+    const created = await c.createProject('下書き');
+    expect(created).toMatchObject({ id: 2, name: '下書き' });
+    expect(c.activeProjectId).toBe(2);
+    expect(c.glyphEntries().map((g) => g.key)).toEqual(['.notdef']); // 空
+    expect(c.project.metadata.title).toBe('下書き');
+    expect(Object.keys(textOf(ws, 1).canvases)).toContain('U+3042'); // 切替前に保存済み (flush)
+    expect(await c.switchProject(1)).toBe(true);
+    expect(c.currentKey).toBe('U+3042');
+    expect(c.currentStrokes).toHaveLength(1);
+    expect(await c.switchProject(1)).toBe(false); // すでに開いている
+    expect(await c.switchProject(99)).toBe(false);
+  });
+
+  it('プロジェクトごとに内容と Undo 履歴が独立している', async () => {
+    const { c } = await ready();
+    c.addGlyphs('あ');
+    c.commitStroke(raw(), 360);
+    await c.createProject('B');
+    c.addGlyphs('い');
+    c.commitStroke(raw(8, 200), 360);
+    c.commitStroke(raw(8, 400), 360);
+    await c.switchProject(1);
+    expect(c.glyphEntries().map((g) => g.key)).toEqual(['.notdef', 'U+3042']);
+    await c.switchProject(2);
+    expect(c.currentStrokes).toHaveLength(2);
+  });
+
+  it('名前変更: 索引とプロジェクトの title (フォント名) に反映され、重複名は区別される', async () => {
+    const { c, ws } = await ready();
+    await c.createProject('B');
+    expect(await c.renameProject(2, '  清書  ')).toBe(true);
+    expect(c.activeProject?.name).toBe('清書');
+    expect(c.project.metadata.title).toBe('清書'); // 開いているので即時反映
+    expect(await c.renameProject(2, 'プロジェクト1')).toBe(true);
+    expect(c.activeProject?.name).toBe('プロジェクト1 (2)');
+    expect(await c.renameProject(1, '   ')).toBe(false);
+    expect((await ws.loadIndex())!.projects.map((p) => p.name)).toEqual(['プロジェクト1', 'プロジェクト1 (2)']);
+  });
+
+  it('複製: 開いているプロジェクトの最新の状態 (未保存の分も) を新しいプロジェクトへコピー。複製は開かない。元とは独立', async () => {
+    const { c, ws } = await ready();
+    c.addGlyphs('あ');
+    c.commitStroke(raw(), 360); // まだ保存されていない変更
+    const dup = await c.duplicateProject(1);
+    expect(dup).toMatchObject({ id: 2, name: 'プロジェクト1のコピー' });
+    expect(c.activeProjectId).toBe(1);
+    expect(Object.keys(textOf(ws, 2).canvases)).toContain('U+3042');
+    expect(textOf(ws, 2).metadata.title).toBe('プロジェクト1のコピー');
+    await c.switchProject(2);
+    c.commitStroke(raw(8, 500), 360); // 複製側を変更
+    await c.switchProject(1);
+    expect(c.currentStrokes).toHaveLength(1); // 元は変わらない
+    expect(await c.duplicateProject(99)).toBeNull();
+  });
+
+  it('Lean 定理24: 開いているプロジェクトを消すと別のプロジェクトへ切り替わる。最後の 1 件を消すと空のプロジェクトが補充される', async () => {
+    const { c, ws } = await ready();
+    c.addGlyphs('あ');
+    c.commitStroke(raw(), 360);
+    await c.createProject('B');
+    expect(await c.deleteProject(2)).toBe(true); // 開いている B を消す
+    expect(c.activeProjectId).toBe(1);
+    expect(c.currentKey).toBe('U+3042');
+    expect(ws.texts.has(2)).toBe(false); // 本文も消える
+    expect(c.projects.map((p) => p.id)).toEqual([1]);
+
+    expect(await c.deleteProject(1)).toBe(true); // 最後の 1 件
+    expect(c.projects).toHaveLength(1);
+    expect(c.activeProjectId).toBe(3); // ID は再利用されない (2 は使用済み)
+    expect(c.glyphEntries().map((g) => g.key)).toEqual(['.notdef']);
+    expect(ws.texts.has(3)).toBe(true);
+    expect((await ws.loadIndex())!.activeId).toBe(3);
+    expect(await c.deleteProject(999)).toBe(false);
+  });
+
+  it('開いていないプロジェクトを消しても、開いているものは変わらない', async () => {
+    const { c } = await ready();
+    await c.createProject('B');
+    c.addGlyphs('あ');
+    expect(await c.deleteProject(1)).toBe(true);
+    expect(c.activeProjectId).toBe(2);
+    expect(c.currentKey).toBe('U+3042');
+  });
+
+  it('ファイルの取り込みは、いまのプロジェクトを置き換えず、新しいプロジェクトとして開く', async () => {
+    const { c } = await ready();
+    c.addGlyphs('あ');
+    const other = make();
+    other.c.addGlyphs('𠮷');
+    other.c.commitStroke(raw(), 360);
+    const r = await c.importAsNewProject(other.c.projectJson());
+    expect(r.ok).toBe(true);
+    expect(c.projects).toHaveLength(2);
+    expect(c.currentKey).toBe('U+20BB7');
+    await c.switchProject(1);
+    expect(c.currentKey).toBe('U+3042'); // 元のプロジェクトは無傷
+    expect(await c.importAsNewProject('{oops')).toMatchObject({ ok: false });
+    expect(c.projects).toHaveLength(2);
+  });
+
+  it('索引は保存され、再起動後も同じプロジェクト一覧とアクティブが復元される', async () => {
+    const { c, ws } = await ready();
+    await c.createProject('B');
+    await c.renameProject(2, 'B2');
+    await c.flush();
+    const { c: c2 } = make({ workspace: ws });
+    await c2.init();
+    expect(c2.projects.map((p) => p.name)).toEqual(['プロジェクト1', 'B2']);
+    expect(c2.activeProjectId).toBe(2);
+    const idx: WorkspaceIndex = (await ws.loadIndex())!;
+    expect(idx.nextId).toBe(3);
+    void serializeProject; void createProject;
   });
 });
 

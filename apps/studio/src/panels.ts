@@ -10,6 +10,7 @@ export interface PaneHelpers {
   confirm(message: string): boolean;
   openSettings(): void;
   toggleAnimation(): void;
+  openProjects(): void;
   /** コンパクト表示でドロワーを閉じる (広い画面では何もしない) */
   closeDrawer(): void;
 }
@@ -48,6 +49,13 @@ export function createLeftPane(ctrl: StudioController, helpers: PaneHelpers): Pa
     if (r.added.length + r.existing.length + r.restored.length > 0) helpers.closeDrawer();
   });
 
+  const projectName = h('span', { class: 'row-main' });
+  const projectBtn = h('button', { class: 'row project-btn', type: 'button', 'aria-label': 'プロジェクトを切り替える' }, icon('folder'), projectName, h('span', { class: 'row-sub' }, '切替'));
+  projectBtn.addEventListener('click', () => helpers.openProjects());
+  const syncProject = (): void => {
+    projectBtn.hidden = !ctrl.hasWorkspace;
+    projectName.textContent = ctrl.activeProject?.name ?? '';
+  };
   const rows = h('div', { class: 'rows', role: 'list' });
   const trashCount = h('span', { class: 'row-sub' });
   const trashToggle = h('button', { class: 'row trash-toggle', type: 'button', 'aria-expanded': 'false' }, icon('trash'), h('span', { class: 'row-main' }, 'ゴミ箱'), trashCount);
@@ -61,7 +69,7 @@ export function createLeftPane(ctrl: StudioController, helpers: PaneHelpers): Pa
     'aside',
     { class: 'pane pane-left glass', 'aria-label': '文字' },
     head('文字', helpers.closeDrawer),
-    h('div', { class: 'pane-tools' }, form, status),
+    h('div', { class: 'pane-tools' }, projectBtn, form, status),
     h('div', { class: 'pane-body content' }, rows, h('div', { class: 'trash' }, trashToggle, trashRows)),
   );
 
@@ -148,9 +156,11 @@ export function createLeftPane(ctrl: StudioController, helpers: PaneHelpers): Pa
 
   renderGlyphs();
   renderTrash();
+  syncProject();
   return {
     el,
     update(reason) {
+      if (reason === 'project' || reason === 'workspace') syncProject();
       if (reason === 'glyph' || reason === 'project' || reason.startsWith('store:')) {
         renderGlyphs();
         renderTrash();

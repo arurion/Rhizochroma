@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { MemoryStorage } from '@rhizochroma/format';
+import { MemoryStorage, MemoryWorkspaceBackend } from '@rhizochroma/format';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mountApp, type MountedApp } from './app';
 import { StudioController } from './controller';
@@ -422,5 +422,126 @@ describe('Studio (スモーク: 実際にマウントして操作する)', () =>
     ctrl.selectGlyph('U+3042');
     btn(root, 'やり直す').click();
     expect(ctrl.currentStrokes).toHaveLength(1);
+  });
+});
+
+describe('Studio: プロジェクトの切り替え (ファイルを経由しない)', () => {
+  let ws: MemoryWorkspaceBackend;
+  const win = window as unknown as { confirm: (m: string) => boolean };
+
+  beforeEach(async () => {
+    mounted?.destroy();
+    ws = new MemoryWorkspaceBackend();
+    ctrl = new StudioController({ presetStorage: new MemoryStorage(), prefsStorage: new MemoryStorage(), workspace: ws, autosaveMs: 20 });
+    await ctrl.init();
+    mounted = mountApp(root, ctrl);
+  });
+
+  const projectBtn = () => q<HTMLButtonElement>('.project-btn');
+  const dialog = () => q<HTMLElement>('.modal:has(#projects-title)');
+  const items = () => Array.from(dialog().querySelectorAll<HTMLElement>('.project-item'));
+  const b = (scope: ParentNode, label: string) => scope.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+
+  it('左ペインにプロジェクト名のボタンが出る (ワークスペースが無いときは出さない)', () => {
+    expect(projectBtn().hidden).toBe(false);
+    expect(projectBtn().textContent).toContain('プロジェクト1');
+    mounted!.destroy();
+    ctrl = new StudioController({ presetStorage: new MemoryStorage(), prefsStorage: new MemoryStorage() });
+    mounted = mountApp(root, ctrl);
+    expect(projectBtn().hidden).toBe(true);
+  });
+
+  it('開くと一覧に出て、開いているものが強調される。Escape で閉じる', () => {
+    projectBtn().click();
+    expect(dialog().hasAttribute('hidden')).toBe(false);
+    expect(items()).toHaveLength(1);
+    expect(items()[0]!.classList.contains('is-selected')).toBe(true);
+    expect(items()[0]!.textContent).toContain('開いています');
+    dialog().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(dialog().hasAttribute('hidden')).toBe(true);
+  });
+
+  it('新規作成すると新しいプロジェクトが開き、ダイアログは閉じ、ボタンの名前も変わる。選ぶと切り替わる', async () => {
+    ctrl.addGlyphs('あ');
+    projectBtn().click();
+    Array.from(dialog().querySelectorAll<HTMLButtonElement>('.btn')).find((x) => x.textContent?.includes('新しいプロジェクト'))!.click();
+    await tick(60);
+    expect(ctrl.activeProjectId).toBe(2);
+    expect(dialog().hasAttribute('hidden')).toBe(true);
+    expect(projectBtn().textContent).toContain('プロジェクト2');
+    expect(q('.title').textContent).toContain('.notdef'); // 空のプロジェクト
+
+    projectBtn().click();
+    expect(items()).toHaveLength(2);
+    items()[0]!.click(); // プロジェクト1 を選ぶ
+    await tick(60);
+    expect(ctrl.activeProjectId).toBe(1);
+    expect(projectBtn().textContent).toContain('プロジェクト1');
+    expect(q('.title').textContent).toContain('U+3042'); // 元の内容が復元された
+  });
+
+  it('名前の変更はその場の入力欄で行う (決定でボタンにも反映。空は拒否)', async () => {
+    projectBtn().click();
+    b(dialog(), 'プロジェクト1 の名前を変える').click();
+    const input = dialog().querySelector<HTMLInputElement>('.project-item input')!;
+    input.value = '清書用';
+    b(dialog(), '名前を決定').click();
+    await tick(30);
+    expect(ctrl.activeProject?.name).toBe('清書用');
+    expect(projectBtn().textContent).toContain('清書用');
+    expect(dialog().querySelector('.project-item input')).toBeNull(); // 入力欄は消える
+
+    b(dialog(), '清書用 の名前を変える').click();
+    dialog().querySelector<HTMLInputElement>('.project-item input')!.value = '   ';
+    b(dialog(), '名前を決定').click();
+    await tick(30);
+    expect(ctrl.activeProject?.name).toBe('清書用'); // 空は拒否
+    b(dialog(), '清書用 の名前を変える').click();
+    b(dialog(), '名前の変更をやめる').click();
+    expect(dialog().querySelector('.project-item input')).toBeNull();
+  });
+
+  it('複製すると一覧に増える (開くのは元のまま)', async () => {
+    projectBtn().click();
+    b(dialog(), 'プロジェクト1 を複製').click();
+    await tick(60);
+    expect(items()).toHaveLength(2);
+    expect(items()[1]!.textContent).toContain('プロジェクト1のコピー');
+    expect(ctrl.activeProjectId).toBe(1);
+  });
+
+  it('削除は確認を出す。キャンセルなら残り、承諾すると消える。最後の 1 件でも空のプロジェクトが補充される', async () => {
+    await ctrl.createProject('B');
+    projectBtn().click();
+    const asked: string[] = [];
+    win.confirm = (m) => (asked.push(m), false);
+    b(dialog(), 'B を削除').click();
+    await tick(30);
+    expect(asked[0]).toContain('元に戻せません');
+    expect(ctrl.projects).toHaveLength(2);
+
+    win.confirm = () => true;
+    b(dialog(), 'B を削除').click(); // 開いているプロジェクトを削除 → 残りへ切り替わる
+    await tick(60);
+    expect(ctrl.projects).toHaveLength(1);
+    expect(ctrl.activeProjectId).toBe(1);
+    expect(projectBtn().textContent).toContain('プロジェクト1');
+
+    win.confirm = (m) => (asked.push(m), true);
+    b(dialog(), 'プロジェクト1 を削除').click(); // 最後の 1 件
+    await tick(60);
+    expect(asked[asked.length - 1]).toContain('最後の 1 件');
+    expect(ctrl.projects).toHaveLength(1);
+    expect(ctrl.activeProjectId).toBe(3);
+    expect(items()).toHaveLength(1); // 常に有効なプロジェクトがある
+  });
+
+  it('設定の「新しいプロジェクト」は破棄せずに追加する (確認なし)', async () => {
+    q<HTMLButtonElement>('.pane-foot .btn').click();
+    const settingsModal = q<HTMLElement>('.modal:has(#settings-title)');
+    Array.from(settingsModal.querySelectorAll<HTMLButtonElement>('.btn')).find((x) => x.textContent?.includes('新しいプロジェクト'))!.click();
+    await tick(60);
+    expect(ctrl.projects).toHaveLength(2);
+    expect(ctrl.activeProjectId).toBe(2);
   });
 });

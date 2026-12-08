@@ -107,13 +107,28 @@ export function createSettings(ctrl: StudioController, helpers: SettingsHelpers)
     textButton('プロジェクトを読み込む', async () => {
       const text = await pickTextFile('.json,application/json');
       if (text === null) return;
+      if (ctrl.hasWorkspace) {
+        // いまのプロジェクトは置き換えず、新しいプロジェクトとして追加して開く
+        const r = await ctrl.importAsNewProject(text);
+        helpers.toast(r.ok ? `新しいプロジェクト「${r.meta.name}」として読み込みました` : `読み込めませんでした: ${r.errors[0] ?? ''}`);
+        if (r.ok) api.close();
+        return;
+      }
       if (!helpers.confirm('今のプロジェクトは読み込んだ内容に置き換わります。続けますか?')) return;
       const r = ctrl.importProject(text);
       helpers.toast(r.ok ? `読み込みました${r.addedPresets > 0 ? ` (プリセット ${r.addedPresets} 件を追加)` : ''}` : `読み込めませんでした: ${r.errors[0] ?? ''}`);
     }, { icon: 'upload' }),
-    textButton('新しいプロジェクト', () => {
+    textButton('新しいプロジェクト', async () => {
+      if (ctrl.hasWorkspace) {
+        const m = await ctrl.createProject('');
+        if (m) {
+          helpers.toast(`「${m.name}」を作りました`);
+          api.close();
+        }
+        return;
+      }
       if (helpers.confirm('今のプロジェクトを破棄して新しく始めますか? (自動保存も置き換わります)')) ctrl.newProject();
-    }, { icon: 'reset', danger: true }),
+    }, { icon: 'plus' }),
   );
 
   const closeBtn = iconButton('close', '閉じる', () => api.close());

@@ -179,6 +179,9 @@ button, input { font: inherit; color: inherit; }
 .stroke-row.is-selected .only-selected { display: inline-grid; }
 .has-actions .icon-btn { width: 40px; }
 .head-actions { display: flex; }
+.project-btn { margin-bottom: 8px; border-radius: var(--radius); background: rgb(255 255 255 / 0.6); box-shadow: var(--highlight), 0 0 0 1px var(--edge); font-weight: 600; }
+.project-item .text-input { min-height: 36px; font-size: 15px; margin: 4px 0 4px 12px; }
+.project-item.is-renaming { padding-left: 0; }
 .trash { margin-top: 12px; padding-top: 4px; }
 .trash-toggle { color: var(--text-sub); font-size: 13px; }
 .trash-row .row-main { font-size: 14px; }

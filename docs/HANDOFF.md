@@ -3,7 +3,7 @@
 > 別セッションへ引き継ぐときは、まずこのファイルと `SPEC.md` を読むこと。
 > **作業のたびに「現在の状態」「次にやること」「決定事項」を更新してコミットする。**
 
-最終更新: PR B (採用候補・ゴミ箱・独立 Undo) 完了・マージ済み。次は PR C (マルチプロジェクト) → Step 5
+最終更新: PR C (アプリ内マルチプロジェクト) 完了・マージ済み。次は Step 5
 
 ## 現在の状態
 
@@ -12,7 +12,8 @@
   - **PR #5 (A)**: Rococo の終端抜きを速度・加速度・躍度の力学モデルへ (SPEC §2.2.3)。
   - **PR #6**: 右上の筆アイコンのパス崩れ修正 (全アイコンを描画して目視確認)。
   - **PR B (本 PR)**: 採用候補 (Variants)・2 段階削除 (ゴミ箱 → 完全削除)・文字×案ごとの独立 Undo とフォールバック Undo・旧形式 (`1.0.x`) の自動移行。SPEC §3.5 / §6.3 (Lean 定理17〜26)。
-- **未着手**: PR C (アプリ内マルチプロジェクト、Lean 定理24)、Step 5 (sketchEdit / weightMorph / hinting)。
+- **PR C**: アプリ内マルチプロジェクト (IndexedDB version 2、Lean 定理24)。旧版の自動保存は初回起動で最初のプロジェクトへ移行。
+- **未着手**: Step 5 (sketchEdit / weightMorph / hinting)。
 
 ## 次にやること
 
@@ -28,14 +29,7 @@ Pages の URL を Android Chrome (スマートフォン・タブレット) で�
 6. **ガラス効果**: 透けと文字の読みやすさ。設定でオフにしたときの見た目。
 7. 気づいた使いにくさ (ボタンの大きさ、ペイン幅、キャンバスの余白など)。
 
-### C. PR C: アプリ内マルチプロジェクト (ユーザー要望 4)
-
-1. IndexedDB に複数プロジェクトを保存 (`.rhizo.json` を経由しない)。UI のプロジェクト切替メニューから 新規・切替・名前変更・複製・削除。
-2. **Lean 定理24 (`deleteProjectSafe_valid`)**: アクティブ中のプロジェクトや最後の 1 件を削除しても、代替または新規の既定プロジェクトへ切り替え、常に有効なアクティブがあること (`removeProjById` / `deleteProjectSafe` を `format/src/workspace.ts` に純関数で写す)。
-3. 既存の自動保存 (`kv` ストアの `autosave`) は、初回起動時に最初のプロジェクトとして移行すること。
-4. コントローラの `Autosaver` は、アクティブなプロジェクト ID ごとに保存する形へ。
-
-### B. Step 5 (拡張機能、SPEC §3.3)
+### Step 5 (拡張機能、SPEC §3.3)
 
 1. `core/sketchEdit.ts`: 既存ストロークの一部を新しい軌跡で上書きする。弧長区間の特定、太さエンベロープのリパラメータ化 (SPEC §3.3-A)。UI は書き順リストの選択行から「この画を部分修正」。
 2. `core/weightMorph.ts`: 全体の Bold / Light 生成と自己交差除去。幅は w_min > 0 にクランプ (SPEC §3.3-B)。
@@ -78,6 +72,15 @@ Pages の URL を Android Chrome (スマートフォン・タブレット) で�
 - フォントは CFF (`OTTO`) の `.otf`。`unitsPerEm` は 16..16384 の整数に丸める。出力座標は整数に丸められるため、幾何の比較テストは ±1.5 (フィッティング許容 0.8 + 丸め) で行っている。
 - **SVG**: EM スクエアの `viewBox="0 0 1000 1000"`、ストロークごとに 1 つの `<path>`。色は `#hex` か英字の色名のみ通し、それ以外は黒 (属性への注入防止)。`cachedOutline` が無ければ確定モードで再構築。
 - **Canvas2D** (`LayeredCanvas`): DOM 非依存の最小インターフェース (`CanvasLike` / `Ctx2DLike`) で、テストは記録型の偽コンテキストで行う。描画中は preview 層だけ、確定層はストローク/ホバー変更時だけ再描画。バッファ一辺は `computeBufferSize` で DPR 上限 3・最大面積 8,388,608 px² にクランプ (SPEC §5.2)。
+
+### マルチプロジェクト (PR C)
+- **保存**: DB `rhizochroma` を **version 2** に上げ、`projects` / `workspace` ストアを追加 (`idb.ts` の `openRhizoDb`)。version 1 の `kv/autosave` は**読み取り専用で残す** (消さない。ロールバックの余地)。旧 API `createIndexedDbBackend` も同じ DB で動く (`fake-indexeddb` で v1 → v2 の移行を検証)。**接続は操作ごとに開いて閉じる**ので、古いタブが残っていても upgrade がブロックされにくい。
+- **純関数**: `workspace.ts` (`deleteProjectSafe` が Lean 定理24の写し、`addProject` / `renameProject` / `duplicateProject` / `sanitizeWorkspace` ほか)。IndexedDB を触る層は `workspaceStorage.ts` (メモリ版 `MemoryWorkspaceBackend` はテストと非対応環境用)。
+- **コントローラ**: `ControllerDeps.workspace` を渡すと有効。起動時は `await ctrl.init()` (索引の読み込み → 無ければ初回起動として作る/旧自動保存を移行 → アクティブを復元)。`createProject` / `switchProject` / `renameProject` / `duplicateProject` / `deleteProject` / `importAsNewProject` は非同期で、切替・複製・削除の前に `flush()` で保存を確定する。自動保存の書き込み先は常に「いま開いているプロジェクト」。
+- **名前の正は索引**。開くたびに `metadata.title` を索引の名前へそろえる (フォントのファミリー名に使われる)。
+- **ID は再利用しない** (`nextId` は補充プロジェクトを実際に作ったときだけ進む)。
+- ファイルの取り込みは、置き換えずに**新しいプロジェクトとして追加**。`ctrl.importProject` (置き換え) は非ワークスペース環境用に残してある。
+- **未実装**: プロジェクトの並べ替え、プロジェクトごとの書き出しの一括 ZIP、別タブ同時編集の競合検出 (同じプロジェクトを 2 タブで開くと後勝ち)。
 
 ### 採用候補・ゴミ箱・Undo (PR B)
 - **データモデル**: `Canvas = { …, deletedAt, activeVariantId, variants: Variant[] }`、`Variant = { id, name, deletedAt, strokes }`。`Project.nextVariantId` を追加。`formatVersion` は **1.1.0** (旧 1.0.x は読み込み時に単一の案へ自動移行し、案 ID を割り当てる)。コードからは `activeStrokes(canvas)` / `activeVariant(canvas)` を使う (canvas.strokes は無い)。
