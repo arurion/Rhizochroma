@@ -1,5 +1,5 @@
 import { makeStrokeOptions } from '@rhizochroma/core';
-import { ProjectStore, createProject, type Project } from '@rhizochroma/format';
+import { ProjectStore, createProject, type Canvas, type Project, type Stroke } from '@rhizochroma/format';
 
 /** 水平線ストローク: x 200→600, y = 250 (EM)。Cobalt 太さ 40px, canvasPx 1000 → EM 厚さ 40。 */
 export function horizontalStroke(y = 250) {
@@ -65,4 +65,9 @@ export function readFormat12(buf: ArrayBuffer): Map<number, number> | null {
     for (let cp = start; cp <= end; cp++) map.set(cp, gid + (cp - start));
   }
   return map;
+}
+
+/** 採用中の案のストロークだけを加工したキャンバスを返す (テスト用)。 */
+export function mapActiveStrokes(canvas: Canvas, fn: (s: Stroke) => Stroke): Canvas {
+  return { ...canvas, variants: canvas.variants.map((v) => (v.id === canvas.activeVariantId ? { ...v, strokes: v.strokes.map(fn) } : v)) };
 }

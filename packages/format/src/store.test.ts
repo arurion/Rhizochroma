@@ -1,6 +1,6 @@
 import { makeStrokeOptions } from '@rhizochroma/core';
 import { describe, expect, it } from 'vitest';
-import { createProject, type Project } from './schema';
+import { createProject, type Project, activeStrokes } from './schema';
 import { ProjectStore } from './store';
 import { optionsFor, rng, strokeInput, walk } from './testUtil';
 
@@ -12,7 +12,7 @@ function newStore(maxHistory?: number) {
   });
   return { store, key: store.ensureGlyph(0x3042) };
 }
-const ids = (s: ProjectStore, key: string) => s.getCanvas(key)!.strokes.map((x) => x.id);
+const ids = (s: ProjectStore, key: string) => activeStrokes(s.getCanvas(key)!).map((x) => x.id);
 const canvasesOf = (p: Project) => JSON.parse(JSON.stringify(p.canvases)) as unknown;
 
 describe('ProjectStore', () => {
@@ -25,9 +25,9 @@ describe('ProjectStore', () => {
     expect([a.id, b.id]).toEqual([1, 2]);
     expect(a.cachedOutline![0]!.type).toBe('M');
     expect(a.cachedOutline![a.cachedOutline!.length - 1]!.type).toBe('Z');
-    const before = JSON.stringify(store.getCanvas(key)!.strokes[0]!.rawPoints);
+    const before = JSON.stringify(activeStrokes(store.getCanvas(key)!)[0]!.rawPoints);
     (input.rawPoints as unknown as { x: number }[])[0]!.x = -9999;
-    expect(JSON.stringify(store.getCanvas(key)!.strokes[0]!.rawPoints)).toBe(before);
+    expect(JSON.stringify(activeStrokes(store.getCanvas(key)!)[0]!.rawPoints)).toBe(before);
     expect(store.project.nextStrokeId).toBe(3);
   });
 
@@ -39,10 +39,10 @@ describe('ProjectStore', () => {
     const victim = ids(store, key)[2]!;
     expect(store.deleteStroke(key, victim)?.id).toBe(victim);
     expect(ids(store, key)).toEqual([1, 2, 4, 5]);
-    expect(store.undo()).toBe(true);
+    expect(store.undo(key)).toBe(true);
     expect(ids(store, key)).toEqual([1, 2, 3, 4, 5]);
     expect(canvasesOf(store.project)).toEqual(original);
-    expect(store.redo()).toBe(true);
+    expect(store.redo(key)).toBe(true);
     expect(ids(store, key)).toEqual([1, 2, 4, 5]);
   });
 
@@ -53,16 +53,16 @@ describe('ProjectStore', () => {
     expect(store.updateStroke(key, 999, {})).toBe(false);
     expect(store.moveStroke(key, 999, 0)).toBe(false);
     expect(store.setStrokeVisible(key, 999, false)).toBe(false);
-    expect(store.canUndo).toBe(true); // add だけ
-    store.undo();
-    expect(store.canUndo).toBe(false);
+    expect(store.canUndo(key)).toBe(true); // add だけ
+    store.undo(key);
+    expect(store.canUndo(key)).toBe(false);
   });
 
   it('Undo しても ID は再利用されない (add → undo → add で ID が進む)', () => {
     const { store, key } = newStore();
     const rand = rng(54);
     store.addStroke(key, strokeInput(rand));
-    store.undo();
+    store.undo(key);
     expect(store.addStroke(key, strokeInput(rand)).id).toBe(2);
   });
 
@@ -71,16 +71,16 @@ describe('ProjectStore', () => {
     const rand = rng(55);
     for (let i = 0; i < 3; i++) store.addStroke(key, strokeInput(rand, 'Cobalt'));
     const original = canvasesOf(store.project);
-    const target = store.getCanvas(key)!.strokes[1]!;
+    const target = activeStrokes(store.getCanvas(key)!)[1]!;
     const rawBefore = JSON.stringify(target.rawPoints);
     expect(store.updateStroke(key, target.id, { preset: 'Thick', options: optionsFor('Cobalt', 30) })).toBe(true);
-    const after = store.getCanvas(key)!.strokes[1]!;
+    const after = activeStrokes(store.getCanvas(key)!)[1]!;
     expect(ids(store, key)).toEqual([1, 2, 3]);
     expect(JSON.stringify(after.rawPoints)).toBe(rawBefore);
     expect(after.options.baseWidth).toBe(30);
     expect(after.preset).toBe('Thick');
     expect(after.cachedOutline).not.toEqual(target.cachedOutline);
-    expect(store.undo()).toBe(true);
+    expect(store.undo(key)).toBe(true);
     expect(canvasesOf(store.project)).toEqual(original);
   });
 
@@ -98,11 +98,11 @@ describe('ProjectStore', () => {
     expect(ids(store, key)).toEqual([2, 3, 4, 1]);
     expect(store.moveStroke(key, 4, 0)).toBe(true);
     expect(ids(store, key)).toEqual([4, 2, 3, 1]);
-    store.undo();
+    store.undo(key);
     expect(ids(store, key)).toEqual([2, 3, 4, 1]);
-    store.undo();
+    store.undo(key);
     expect(ids(store, key)).toEqual([1, 2, 3, 4]);
-    store.redo();
+    store.redo(key);
     expect(ids(store, key)).toEqual([2, 3, 4, 1]);
     expect(store.moveStroke(key, 2, 0)).toBe(false); // すでにその位置
     expect(store.moveStroke(key, 2, 99)).toBe(true); // 範囲外は末尾に丸める
@@ -113,24 +113,24 @@ describe('ProjectStore', () => {
     const { store, key } = newStore();
     const s = store.addStroke(key, strokeInput(rng(58)));
     expect(store.setStrokeVisible(key, s.id, false)).toBe(true);
-    expect(store.getCanvas(key)!.strokes[0]!.visible).toBe(false);
+    expect(activeStrokes(store.getCanvas(key)!)[0]!.visible).toBe(false);
     expect(store.setStrokeVisible(key, s.id, false)).toBe(false);
-    store.undo();
-    expect(store.getCanvas(key)!.strokes[0]!.visible).toBe(true);
+    store.undo(key);
+    expect(activeStrokes(store.getCanvas(key)!)[0]!.visible).toBe(true);
   });
 
-  it('新しい操作をすると Redo は破棄される。履歴は maxHistory で古い方から捨てる', () => {
+  it('新しい操作をすると Redo は破棄される。履歴は maxHistory で古い方から捨て、残りはフォールバック Undo で取り消せる', () => {
     const { store, key } = newStore(3);
     const rand = rng(59);
     for (let i = 0; i < 5; i++) store.addStroke(key, strokeInput(rand));
-    store.undo();
-    expect(store.canRedo).toBe(true);
+    store.undo(key);
+    expect(store.canRedo(key)).toBe(true);
     store.addStroke(key, strokeInput(rand));
-    expect(store.canRedo).toBe(false);
+    expect(store.canRedo(key)).toBe(false);
     let undone = 0;
-    while (store.undo()) undone++;
-    expect(undone).toBe(3);
-    expect(ids(store, key)).toEqual([1, 2]); // 古い 2 件は履歴から落ちて残る
+    while (store.undo(key)) undone++;
+    expect(undone).toBe(5); // 履歴 3 件 + 履歴から落ちた古い 2 画はフォールバック Undo
+    expect(ids(store, key)).toEqual([]);
   });
 
   it('ensureGlyph: 非 BMP のキャンバスを作れ、サロゲート・範囲外は拒否', () => {
@@ -155,21 +155,21 @@ describe('ProjectStore', () => {
     const p0 = store.project;
     store.addStroke(key, strokeInput(rng(61)));
     expect(store.project).not.toBe(p0);
-    store.undo();
+    store.undo(key);
     off();
-    store.redo();
+    store.redo(key);
     expect(seen).toEqual(['addStroke', 'undo']);
   });
 
   it('rebuildAllOutlines: cachedOutline を rawPoints + options から再構築する', () => {
     const { store, key } = newStore();
     store.addStroke(key, strokeInput(rng(62), 'Rococo'));
-    const expected = store.getCanvas(key)!.strokes[0]!.cachedOutline;
+    const expected = activeStrokes(store.getCanvas(key)!)[0]!.cachedOutline;
     const p = JSON.parse(JSON.stringify(store.project)) as Project;
-    delete p.canvases[key]!.strokes[0]!.cachedOutline;
+    delete activeStrokes(p.canvases[key]!)[0]!.cachedOutline;
     const store2 = new ProjectStore(p);
     expect(store2.rebuildAllOutlines()).toBe(1);
-    expect(store2.getCanvas(key)!.strokes[0]!.cachedOutline).toEqual(expected);
+    expect(activeStrokes(store2.getCanvas(key)!)[0]!.cachedOutline).toEqual(expected);
   });
 
   it('プロパティ: ランダムな操作列を全 Undo すると初期状態、全 Redo すると最終状態に一致する', () => {
@@ -178,7 +178,7 @@ describe('ProjectStore', () => {
       const rand = rng(seed);
       const initial = canvasesOf(store.project);
       for (let step = 0; step < 80; step++) {
-        const list = store.getCanvas(key)!.strokes;
+        const list = activeStrokes(store.getCanvas(key)!);
         const pick = list.length > 0 ? list[Math.floor(rand() * list.length)]! : undefined;
         const r = rand();
         if (r < 0.35 || !pick) store.addStroke(key, { preset: 'p', options: optionsFor('Velvet', 4 + rand() * 20), rawPoints: walk(rand, 3 + Math.floor(rand() * 8)) }, Math.floor(rand() * (list.length + 1)));
@@ -190,9 +190,9 @@ describe('ProjectStore', () => {
         expect(new Set(strokeIds).size).toBe(strokeIds.length); // ID 一意 (定理6)
       }
       const final = canvasesOf(store.project);
-      while (store.undo());
+      while (store.undo(key));
       expect(canvasesOf(store.project)).toEqual(initial);
-      while (store.redo());
+      while (store.redo(key));
       expect(canvasesOf(store.project)).toEqual(final);
     }
   });

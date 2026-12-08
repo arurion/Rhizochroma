@@ -1,6 +1,6 @@
 /// <reference path="./opentype.js.d.ts" />
 import type { PathCommand } from '@rhizochroma/core';
-import { NOTDEF_KEY, glyphNameFor, isUnicodeScalar, parseGlyphKey, type Canvas, type Project } from '@rhizochroma/format';
+import { NOTDEF_KEY, activeStrokes, glyphNameFor, isUnicodeScalar, parseGlyphKey, type Canvas, type Project } from '@rhizochroma/format';
 import * as otNamespace from 'opentype.js';
 import { strokeOutline } from './svg';
 
@@ -62,15 +62,15 @@ function appendOutline(path: InstanceType<OpenType['Path']>, cmds: readonly Path
   }
 }
 
-/** 表示中ストロークの輪郭を、フォント座標のひとつの Path にまとめる (重なりは nonzero で和集合になる)。 */
+/** 採用中の案の表示中ストロークの輪郭を、フォント座標のひとつの Path にまとめる (重なりは nonzero で和集合になる)。 */
 export function canvasToFontPath(canvas: Canvas, m: FontMetrics): InstanceType<OpenType['Path']> {
   const path = new ot.Path();
-  for (const s of canvas.strokes) if (s.visible) appendOutline(path, strokeOutline(s), m);
+  for (const s of activeStrokes(canvas)) if (s.visible) appendOutline(path, strokeOutline(s), m);
   return path;
 }
 
 export function hasVisibleStrokes(canvas: Canvas | undefined): boolean {
-  return canvas !== undefined && canvas.strokes.some((s) => s.visible);
+  return canvas !== undefined && activeStrokes(canvas).some((s) => s.visible);
 }
 
 /** 未描画の .notdef 用の標準グリフ: 枠 (外側 CCW + 内側 CW の穴)。 */
@@ -108,12 +108,13 @@ export interface BuiltFont {
   /** フォントに含めた Unicode スカラ値 (昇順) */
   codePoints: number[];
   /** 含めなかったキャンバスとその理由 */
-  skipped: { key: string; reason: 'no-strokes' | 'invalid-key' }[];
+  skipped: { key: string; reason: 'no-strokes' | 'invalid-key' | 'trashed' }[];
 }
 
 /**
  * プロジェクトから OpenType フォントを組み立てる。
  * - インデックス 0 は必ず `.notdef` (手書き済みならそれ、未描画なら標準の枠)。
+ * - 書き出すのは各文字の**採用中の案 (activeVariantId)** だけ。ゴミ箱の文字は除外する。
  * - 文字は Unicode スカラ値の昇順。非 BMP (U+10000 以降) があれば opentype.js が cmap format 12 を出力する。
  * - グリフ名が不正・重複する場合は `uniXXXX` / `uXXXXX` に置き換える。
  */
@@ -139,6 +140,10 @@ export function buildFont(project: Project, opts: FontBuildOptions = {}): BuiltF
     const cp = parseGlyphKey(key);
     if (cp === null || !isUnicodeScalar(cp)) {
       skipped.push({ key, reason: 'invalid-key' });
+      continue;
+    }
+    if (canvas.deletedAt !== null) {
+      skipped.push({ key, reason: 'trashed' }); // ゴミ箱の文字は書き出さない (Lean 定理21)
       continue;
     }
     if (!opts.includeEmpty && !hasVisibleStrokes(canvas)) {

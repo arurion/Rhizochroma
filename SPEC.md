@@ -151,10 +151,12 @@ Rhizochroma/
 ### 3.2 プロジェクト保存フォーマット仕様 (`.rhizo.json`)
 ```jsonc
 {
-  "formatVersion": "1.0.0",
+  "formatVersion": "1.1.0",
   "projectType": "font", // "font" | "illustration"
   // 次に割り当てるストローク ID (プロジェクト全体で単調増加。Undo でも ID は再利用されない)
   "nextStrokeId": 2,
+  // 次に割り当てる案 (候補) ID (プロジェクト全体で単調増加)
+  "nextVariantId": 3,
   // 持ち運び用のカスタムペンプリセット (任意。標準4種は含めない。§3.4)
   "penPresets": [],
   "metadata": {
@@ -171,14 +173,19 @@ Rhizochroma/
       "unicode": null,
       "label": "未定義 (.notdef)",
       "advanceWidth": 1000,
-      "strokes": []
+      "deletedAt": null, // .notdef は削除不可なので常に null
+      "activeVariantId": 1,
+      "variants": [{ "id": 1, "name": "案1", "deletedAt": null, "strokes": [] }]
     },
     "U+20BB7": {
       "glyphName": "u20BB7",
       "unicode": 134071, // 0x20BB7 (非BMP・サロゲートペア表現文字)
       "label": "𠮷",
       "advanceWidth": 1000,
-      // ★ 配列の並び順がそのまま「書き順（描画順）」となる
+      "deletedAt": null, // 文字ごとゴミ箱に入れた時刻 (ms)。null = 有効 (§3.5)
+      "activeVariantId": 2, // 採用中の案。書き出されるのはこの案だけ。常にゴミ箱でない案を指す
+      "variants": [{ "id": 2, "name": "案1", "deletedAt": null,
+      // ★ strokes 配列の並び順がそのまま「書き順（描画順）」となる
       "strokes": [
         {
           "id": 1,
@@ -214,7 +221,7 @@ Rhizochroma/
             { "type": "Z" }
           ]
         }
-      ]
+      ] }]
     }
   }
 }
@@ -255,6 +262,17 @@ Rhizochroma/
 * **プロジェクトとの互換**:
   * ストロークは `options` を自己完結で持つので、プリセットの変更・削除は過去のストロークに影響しない。
   * `.rhizo.json` のトップレベル `penPresets` へカスタムプリセットを同梱でき（持ち運び用）、取り込み時は同一内容（同じ係数で同名、または衝突回避で自動改名された名前）なら追加せず、ID 衝突は振り直し、名前衝突は「名前 (2)」にする。標準プリセットには触れない。
+
+### 3.5 採用候補 (Variants) とゴミ箱 (2 段階削除) (`variants` / `trash.ts` / `store.ts`)
+* **採用候補**: 1 つの文字（`.notdef` を含む）に複数の描画案 `variants: [{ id, name, deletedAt, strokes }]` を持てる。`activeVariantId` が現在**採用中**の案で、**フォント (.otf)・SVG に書き出されるのは採用中の案だけ**。ストロークの追加・削除・並べ替え・Undo はすべて採用中の案に対して行う。「新しい案」「いまの案を複製」（ストロークを新しい ID でコピー）「採用切替」ができる。案 ID・ストローク ID はプロジェクト全体で単調増加し、Undo でも再利用しない。
+* **2 段階削除**:
+  1. **ゴミ箱（ソフトデリート）**: 文字・案を `deletedAt`（ms）の設定だけで移す。**ストロークは消さない**。ゴミ箱の文字は `.otf` 出力から除外する（Lean 定理21）。ゴミ箱の文字を再び追加すると、削除前の内容ごと復元する。
+  2. **完全削除（物理削除）**: ゴミ箱から実行する。**確認ダイアログを必ず出す**（元に戻せない）。ゴミ箱でない案は完全削除できない。
+* **`.notdef` は削除不可**: ゴミ箱にも完全削除にも入らない（Lean 定理19・20）。
+* **常に有効な案が 1 つ以上**: 最後の有効な案をゴミ箱へ移すと、空の新しい案を補充して採用する。採用中の案を移したときは、残った最初の有効な案へ切り替える（Lean 定理25）。
+* **非衝突復元**: ゴミ箱から案を復元しても、いま採用中の案は上書きせず**共存**させる（Lean 定理26）。
+* **移行**: 旧形式（`formatVersion` 1.0.x。文字ごとの `strokes`）を読み込むと、単一の案へ自動移行する（案 ID を割り当てる）。保存時は 1.1.0 になる。壊れた `activeVariantId`（ゴミ箱の案・存在しない ID）は最初の有効な案へ直す。
+* **Undo/Redo**: **文字 × 採用中の案ごとに独立**した履歴を持つ。ある文字・案の Undo は他へ影響しない（Lean 定理23）。履歴が空でも、採用中の案に保存済みのストロークがあれば、Undo で**最後の 1 画を取り消せる**（リロード後・過去データを開いた直後のフォールバック Undo。Lean 定理22）。取り消した画は Redo で戻る。
 
 ---
 
@@ -317,6 +335,7 @@ Rhizochroma/
 * **パン・ズーム**: 紙全体の CSS transform（原点は紙の中心、ズーム 0.5〜8 倍）。ズーム確定後に、その倍率でバッファを作り直して滑らかさを保つ。`Ctrl` + ホイール（トラックパッドのピンチ）はズームに使い、ブラウザ全体の拡大は `preventDefault()` で抑止する。
 * **ガイド**: EM の枠・字面（内側余白 4%）・ベースライン・中心線。ベースラインは §4-3 の座標変換から `y = ascender × 1000 / unitsPerEm`。**X-Ray** は輪郭と、アンカー・ハンドル（制御点）を重ねる（点の大きさは画面上で一定）。**書き順アニメーション**は、実際に書いた速さで画を順に再生する（途中の画は `rawPoints` の時刻で先頭から切り出して描く）。
 * **ヘッダー**: 文字／元に戻す／やり直す／X-Ray／道具・画数。広い画面（> 1024px）では「文字」「道具/画数」は左右ペインの折りたたみ、狭い画面ではそれぞれ左・右の端から出るドロワーを開く。ペンの詳細係数・プリセット保存・表示の詳細・書き出しは「詳細設定」モーダルに置く。
+* **案・ゴミ箱の UI**: 右ペインの「案」で新規・複製・採用切替・ゴミ箱へ。左ペインの文字行にゴミ箱ボタン（`.notdef` には出さない）があり、左ペイン下部の「ゴミ箱」で、削除した文字と、表示中の文字の削除した案を、復元・完全削除（確認あり）できる。元に戻す／やり直すは、表示中の文字・採用中の案の履歴に対して働く。
 * **書き出しの確認**: 詳細設定の「書き出したフォントを読み戻して確認」は、`FontFace` API で `.otf` を読み込み、各文字が `.notdef`（他フォントへのフォールバック）にならず、フォント自身のグリフで描かれるかを端末上で確かめる。非 BMP（`U+10000` 以降）の最終確認に使う。
 
 ---
@@ -892,4 +911,423 @@ theorem rococoTaper_bounds (tipMin maxW origW targetW gate : Nat)
   exact div1000_bounds_add tipMin maxW _ hlow hhigh
 
 end RhizochromaAdditions
+```
+
+### 6.3 追加検証：グリフ・案のゴミ箱、独立 Undo、マルチプロジェクト（定理17〜26）
+
+**Lean 4 `v4.36.0`・純粋 `Init` のみ・警告ゼロ・`sorry` ゼロで通過済み。** TypeScript 実装（`packages/format/src/trash.ts` ほか）と単体テストはこれらを厳守すること。
+
+| 定理 | 内容 | TypeScript 側の対応 |
+| --- | --- | --- |
+| 17 `softDelete_preserves_strokes` | ゴミ箱へ移してもストロークは変わらない | `softDeleteOne` / `ProjectStore.softDeleteGlyph` |
+| 18 `softDelete_restore_inverse` | ゴミ箱へ移して復元すると元に戻る | `restoreOne` / `restoreGlyph` |
+| 19 `notdef_protected_soft` | `.notdef` はゴミ箱に入らない | `softDeleteList` |
+| 20 `notdef_protected_purge` | `.notdef` は完全削除されない | `purgeGlyph` |
+| 21 `exportable_excludes_deleted` | 書き出し対象にゴミ箱の文字は含まれない | `exportableGlyphs` / `buildFont` |
+| 22 `popLast_nonempty` / `popLast_append` | 空でなければ最後の 1 要素を取れ、`init ++ [last]` で元に戻る | フォールバック Undo (`popLast`) |
+| 23 `undo_glyph_isolation` | ある文字の Undo は他の文字に影響しない | `ProjectStore.undo(key)` |
+| 24 `deleteProjectSafe_valid` | プロジェクト削除後も、有効なアクティブプロジェクトが常にある | マルチプロジェクト（`workspace.ts`） |
+| 25 `softDeleteVariantSafe_valid` | 案を削除しても、有効な採用中の案が常にある | `softDeleteVariantSafe` / `softDeleteVariant` |
+| 26 `restoreVariant_preserves_valid` / `restoreVariant_preserves_other` | 案を復元しても他の案と採用中の案は保たれる（共存） | `restoreVariant` |
+
+補題: `removeProj_preserves_other`, `firstActiveVariant?_some`, `softDeleteVariant_preserves_other`, `restoreVariantList_preserves_other`, `restoreVariantList_preserves_active`。Lean 側の `GlyphEntry` / `Variant` / `GlyphBox` は不変条件に必要な項目だけを持つ抽象モデルで、`deleted : Bool` は TypeScript では `deletedAt : number | null`（`null` = 有効）に対応する。
+
+```lean
+namespace RhizochromaStateVerification
+
+structure GlyphEntry where
+  key : Nat
+  isNotdef : Bool
+  deleted : Bool
+  strokeCount : Nat
+  deriving Repr, DecidableEq
+
+def softDeleteOne (tid : Nat) (g : GlyphEntry) : GlyphEntry :=
+  if g.key = tid ∧ g.isNotdef = false then { g with deleted := true } else g
+
+def restoreOne (tid : Nat) (g : GlyphEntry) : GlyphEntry :=
+  if g.key = tid then { g with deleted := false } else g
+
+def softDeleteList (tid : Nat) (xs : List GlyphEntry) : List GlyphEntry :=
+  xs.map (softDeleteOne tid)
+
+def purgeGlyph (tid : Nat) : List GlyphEntry → List GlyphEntry
+  | [] => []
+  | g :: rest =>
+    if g.key = tid ∧ g.isNotdef = false then purgeGlyph tid rest
+    else g :: purgeGlyph tid rest
+
+def exportableGlyphs : List GlyphEntry → List GlyphEntry
+  | [] => []
+  | g :: rest =>
+    if g.deleted = false then g :: exportableGlyphs rest
+    else exportableGlyphs rest
+
+theorem softDelete_preserves_strokes (tid : Nat) (g : GlyphEntry) :
+    (softDeleteOne tid g).strokeCount = g.strokeCount := by
+  unfold softDeleteOne
+  split <;> rfl
+
+theorem softDelete_restore_inverse (tid : Nat) (g : GlyphEntry) (hnd : g.deleted = false) :
+    restoreOne tid (softDeleteOne tid g) = g := by
+  cases g with
+  | mk k nd del sc =>
+    dsimp at hnd
+    unfold softDeleteOne restoreOne
+    split
+    · rename_i h
+      split
+      · rw [hnd]
+      · exact absurd h.1 (by assumption)
+    · split
+      · rw [hnd]
+      · rfl
+
+theorem notdef_protected_soft (tid : Nat) (xs : List GlyphEntry) (g : GlyphEntry)
+    (hin : g ∈ xs) (hnd : g.isNotdef = true) :
+    g ∈ softDeleteList tid xs := by
+  induction xs with
+  | nil => cases hin
+  | cons x rest ih =>
+    rcases List.mem_cons.mp hin with rfl | hin_rest
+    · unfold softDeleteList
+      rw [List.map_cons]
+      apply List.mem_cons.mpr
+      left
+      unfold softDeleteOne
+      split
+      · rename_i h
+        have hf : g.isNotdef = false := h.2
+        rw [hnd] at hf
+        contradiction
+      · rfl
+    · unfold softDeleteList
+      rw [List.map_cons]
+      exact List.mem_cons.mpr (Or.inr (ih hin_rest))
+
+theorem notdef_protected_purge (tid : Nat) (xs : List GlyphEntry) (g : GlyphEntry)
+    (hin : g ∈ xs) (hnd : g.isNotdef = true) :
+    g ∈ purgeGlyph tid xs := by
+  induction xs with
+  | nil => cases hin
+  | cons x rest ih =>
+    unfold purgeGlyph
+    rcases List.mem_cons.mp hin with rfl | hin_rest
+    · split
+      · rename_i h
+        have hf : g.isNotdef = false := h.2
+        rw [hnd] at hf
+        contradiction
+      · exact List.mem_cons.mpr (Or.inl rfl)
+    · split
+      · exact ih hin_rest
+      · exact List.mem_cons.mpr (Or.inr (ih hin_rest))
+
+theorem exportable_excludes_deleted (xs : List GlyphEntry) (g : GlyphEntry)
+    (h : g ∈ exportableGlyphs xs) : g.deleted = false := by
+  induction xs with
+  | nil => simp [exportableGlyphs] at h
+  | cons x rest ih =>
+    unfold exportableGlyphs at h
+    split at h
+    · rename_i hnotdel
+      rcases List.mem_cons.mp h with rfl | hrest
+      · exact hnotdel
+      · exact ih hrest
+    · exact ih h
+
+def popLast : List α → Option (List α × α)
+  | [] => none
+  | [x] => some ([], x)
+  | x :: y :: rest =>
+    match popLast (y :: rest) with
+    | none => none
+    | some (init, last) => some (x :: init, last)
+
+theorem popLast_nonempty (x : α) (xs : List α) :
+    ∃ init last, popLast (x :: xs) = some (init, last) := by
+  induction xs generalizing x with
+  | nil => exact ⟨[], x, rfl⟩
+  | cons y ys ih =>
+    rcases ih y with ⟨init, last, hrec⟩
+    exact ⟨x :: init, last, by simp [popLast, hrec]⟩
+
+theorem popLast_append (xs init : List α) (last : α)
+    (h : popLast xs = some (init, last)) :
+    init ++ [last] = xs := by
+  induction xs generalizing init with
+  | nil => simp [popLast] at h
+  | cons x rest ih =>
+    cases rest with
+    | nil =>
+      simp [popLast] at h
+      rcases h with ⟨rfl, rfl⟩
+      rfl
+    | cons y ys =>
+      simp only [popLast] at h
+      cases hrec : popLast (y :: ys) with
+      | none => rw [hrec] at h; contradiction
+      | some pair =>
+        rw [hrec] at h
+        cases pair with
+        | mk pInit pLast =>
+          simp only [Option.some.injEq, Prod.mk.injEq] at h
+          rcases h with ⟨rfl, rfl⟩
+          simp only [List.cons_append]
+          rw [ih pInit hrec]
+
+structure GlyphState where
+  key : Nat
+  strokes : List Nat
+  undoStack : List (List Nat)
+  redoStack : List (List Nat)
+  deriving Repr, DecidableEq
+
+def undoGlyphState (gs : GlyphState) : GlyphState :=
+  match gs.undoStack with
+  | prev :: rest =>
+    { gs with strokes := prev, undoStack := rest, redoStack := gs.strokes :: gs.redoStack }
+  | [] =>
+    match popLast gs.strokes with
+    | some (init, _) =>
+      { gs with strokes := init, redoStack := gs.strokes :: gs.redoStack }
+    | none => gs
+
+def applyUndoToKey (targetKey : Nat) (all : List GlyphState) : List GlyphState :=
+  all.map (fun gs => if gs.key = targetKey then undoGlyphState gs else gs)
+
+theorem undo_glyph_isolation (targetKey otherKey : Nat) (all : List GlyphState) (gs : GlyphState)
+    (hne : otherKey ≠ targetKey) (hin : gs ∈ all) (hkey : gs.key = otherKey) :
+    gs ∈ applyUndoToKey targetKey all := by
+  induction all with
+  | nil => cases hin
+  | cons x rest ih =>
+    rcases List.mem_cons.mp hin with rfl | hin_rest
+    · unfold applyUndoToKey
+      rw [List.map_cons]
+      apply List.mem_cons.mpr
+      left
+      split
+      · rename_i heq
+        rw [hkey] at heq
+        exact absurd heq hne
+      · rfl
+    · unfold applyUndoToKey
+      rw [List.map_cons]
+      exact List.mem_cons.mpr (Or.inr (ih hin_rest))
+
+structure ProjectMeta where
+  id : Nat
+  deriving Repr, DecidableEq
+
+structure WorkspaceState where
+  projects : List ProjectMeta
+  activeId : Nat
+  deriving Repr, DecidableEq
+
+def hasValidActive (ws : WorkspaceState) : Prop :=
+  ∃ p ∈ ws.projects, p.id = ws.activeId
+
+def removeProjById (tid : Nat) : List ProjectMeta → List ProjectMeta
+  | [] => []
+  | p :: rest => if p.id = tid then removeProjById tid rest else p :: removeProjById tid rest
+
+def deleteProjectSafe (tid : Nat) (fallback : ProjectMeta) (ws : WorkspaceState) : WorkspaceState :=
+  match removeProjById tid ws.projects with
+  | [] => { projects := [fallback], activeId := fallback.id }
+  | head :: tail =>
+    { projects := head :: tail
+    , activeId := if ws.activeId = tid then head.id else ws.activeId }
+
+theorem removeProj_preserves_other (tid aid : Nat) (xs : List ProjectMeta) (p : ProjectMeta)
+    (hin : p ∈ xs) (hid : p.id = aid) (hne : aid ≠ tid) :
+    p ∈ removeProjById tid xs := by
+  induction xs with
+  | nil => cases hin
+  | cons x rest ih =>
+    unfold removeProjById
+    rcases List.mem_cons.mp hin with rfl | hin_rest
+    · split
+      · rename_i heq
+        rw [hid] at heq
+        exact absurd heq hne
+      · exact List.mem_cons.mpr (Or.inl rfl)
+    · split
+      · exact ih hin_rest
+      · exact List.mem_cons.mpr (Or.inr (ih hin_rest))
+
+theorem deleteProjectSafe_valid (tid : Nat) (fallback : ProjectMeta) (ws : WorkspaceState)
+    (hvalid : hasValidActive ws) :
+    hasValidActive (deleteProjectSafe tid fallback ws) := by
+  unfold deleteProjectSafe
+  cases hrem : removeProjById tid ws.projects with
+  | nil =>
+    try dsimp only
+    unfold hasValidActive
+    exact ⟨fallback, List.mem_cons.mpr (Or.inl rfl), rfl⟩
+  | cons head tail =>
+    try dsimp only
+    unfold hasValidActive
+    try dsimp only
+    split
+    · exact ⟨head, List.mem_cons.mpr (Or.inl rfl), rfl⟩
+    · rename_i hneActive
+      rcases hvalid with ⟨p, hpin, hpaid⟩
+      have hp_rem : p ∈ removeProjById tid ws.projects :=
+        removeProj_preserves_other tid ws.activeId ws.projects p hpin hpaid hneActive
+      rw [hrem] at hp_rem
+      exact ⟨p, hp_rem, hpaid⟩
+
+structure Variant where
+  id : Nat
+  deleted : Bool
+  strokeCount : Nat
+  deriving Repr, DecidableEq
+
+structure GlyphBox where
+  key : Nat
+  isNotdef : Bool
+  deleted : Bool
+  activeVariantId : Nat
+  variants : List Variant
+  deriving Repr, DecidableEq
+
+def validActiveVariant (gb : GlyphBox) : Prop :=
+  ∃ v ∈ gb.variants, v.id = gb.activeVariantId ∧ v.deleted = false
+
+def softDeleteVariantList (vid : Nat) : List Variant → List Variant
+  | [] => []
+  | v :: rest =>
+    if v.id = vid then { v with deleted := true } :: softDeleteVariantList vid rest
+    else v :: softDeleteVariantList vid rest
+
+def firstActiveVariant? : List Variant → Option Variant
+  | [] => none
+  | v :: rest => if v.deleted = false then some v else firstActiveVariant? rest
+
+def softDeleteVariantSafe (vid : Nat) (fallback : Variant) (gb : GlyphBox) : GlyphBox :=
+  match firstActiveVariant? (softDeleteVariantList vid gb.variants) with
+  | none =>
+    { gb with
+      variants := { fallback with deleted := false } :: softDeleteVariantList vid gb.variants
+    , activeVariantId := fallback.id }
+  | some head =>
+    if gb.activeVariantId = vid then
+      { gb with variants := softDeleteVariantList vid gb.variants, activeVariantId := head.id }
+    else
+      { gb with variants := softDeleteVariantList vid gb.variants }
+
+theorem firstActiveVariant?_some (xs : List Variant) (v : Variant)
+    (h : firstActiveVariant? xs = some v) :
+    v ∈ xs ∧ v.deleted = false := by
+  induction xs with
+  | nil => simp [firstActiveVariant?] at h
+  | cons x rest ih =>
+    unfold firstActiveVariant? at h
+    split at h
+    · rename_i hnd
+      simp only [Option.some.injEq] at h
+      subst h
+      exact ⟨List.mem_cons.mpr (Or.inl rfl), hnd⟩
+    · rcases ih h with ⟨hm, hd⟩
+      exact ⟨List.mem_cons.mpr (Or.inr hm), hd⟩
+
+theorem softDeleteVariant_preserves_other (vid : Nat) (xs : List Variant) (v : Variant)
+    (hin : v ∈ xs) (hne : v.id ≠ vid) :
+    v ∈ softDeleteVariantList vid xs := by
+  induction xs with
+  | nil => cases hin
+  | cons x rest ih =>
+    unfold softDeleteVariantList
+    rcases List.mem_cons.mp hin with rfl | hin_rest
+    · split
+      · rename_i heq
+        exact absurd heq hne
+      · exact List.mem_cons.mpr (Or.inl rfl)
+    · split
+      · exact List.mem_cons.mpr (Or.inr (ih hin_rest))
+      · exact List.mem_cons.mpr (Or.inr (ih hin_rest))
+
+theorem softDeleteVariantSafe_valid (vid : Nat) (fallback : Variant) (gb : GlyphBox)
+    (hvalid : validActiveVariant gb) :
+    validActiveVariant (softDeleteVariantSafe vid fallback gb) := by
+  unfold softDeleteVariantSafe
+  cases hfirst : firstActiveVariant? (softDeleteVariantList vid gb.variants) with
+  | none =>
+    try dsimp only
+    unfold validActiveVariant
+    exact ⟨{ fallback with deleted := false }, List.mem_cons.mpr (Or.inl rfl), rfl, rfl⟩
+  | some head =>
+    try dsimp only
+    rcases firstActiveVariant?_some _ head hfirst with ⟨hmem, hnotdel⟩
+    unfold validActiveVariant
+    try dsimp only
+    split
+    · exact ⟨head, hmem, rfl, hnotdel⟩
+    · rename_i hneActive
+      rcases hvalid with ⟨a, hain, haid, hadel⟩
+      have hane : a.id ≠ vid := by
+        intro heq
+        rw [haid] at heq
+        exact hneActive heq
+      have ha_upd : a ∈ softDeleteVariantList vid gb.variants :=
+        softDeleteVariant_preserves_other vid gb.variants a hain hane
+      exact ⟨a, ha_upd, haid, hadel⟩
+
+def restoreVariantList (vid : Nat) : List Variant → List Variant
+  | [] => []
+  | v :: rest =>
+    if v.id = vid then { v with deleted := false } :: restoreVariantList vid rest
+    else v :: restoreVariantList vid rest
+
+def restoreVariant (vid : Nat) (gb : GlyphBox) : GlyphBox :=
+  { gb with variants := restoreVariantList vid gb.variants }
+
+theorem restoreVariantList_preserves_other (vid : Nat) (xs : List Variant) (v : Variant)
+    (hin : v ∈ xs) (hne : v.id ≠ vid) :
+    v ∈ restoreVariantList vid xs := by
+  induction xs with
+  | nil => cases hin
+  | cons x rest ih =>
+    unfold restoreVariantList
+    rcases List.mem_cons.mp hin with rfl | hin_rest
+    · split
+      · rename_i heq
+        exact absurd heq hne
+      · exact List.mem_cons.mpr (Or.inl rfl)
+    · split
+      · exact List.mem_cons.mpr (Or.inr (ih hin_rest))
+      · exact List.mem_cons.mpr (Or.inr (ih hin_rest))
+
+theorem restoreVariantList_preserves_active (vid : Nat) (xs : List Variant) (v : Variant)
+    (hin : v ∈ xs) (hnd : v.deleted = false) :
+    ∃ v' ∈ restoreVariantList vid xs, v'.id = v.id ∧ v'.deleted = false := by
+  induction xs with
+  | nil => cases hin
+  | cons x rest ih =>
+    unfold restoreVariantList
+    rcases List.mem_cons.mp hin with rfl | hin_rest
+    · split
+      · exact ⟨{ v with deleted := false }, List.mem_cons.mpr (Or.inl rfl), rfl, rfl⟩
+      · exact ⟨v, List.mem_cons.mpr (Or.inl rfl), rfl, hnd⟩
+    · split
+      · rcases ih hin_rest with ⟨v', hv'in, hv'id, hv'nd⟩
+        exact ⟨v', List.mem_cons.mpr (Or.inr hv'in), hv'id, hv'nd⟩
+      · rcases ih hin_rest with ⟨v', hv'in, hv'id, hv'nd⟩
+        exact ⟨v', List.mem_cons.mpr (Or.inr hv'in), hv'id, hv'nd⟩
+
+theorem restoreVariant_preserves_other (vid : Nat) (gb : GlyphBox) (v : Variant)
+    (hin : v ∈ gb.variants) (hne : v.id ≠ vid) :
+    v ∈ (restoreVariant vid gb).variants :=
+  restoreVariantList_preserves_other vid gb.variants v hin hne
+
+theorem restoreVariant_preserves_valid (vid : Nat) (gb : GlyphBox)
+    (hvalid : validActiveVariant gb) :
+    validActiveVariant (restoreVariant vid gb) := by
+  rcases hvalid with ⟨v, hvin, hvid, hvnd⟩
+  rcases restoreVariantList_preserves_active vid gb.variants v hvin hvnd with
+    ⟨v', hv'in, hv'id, hv'nd⟩
+  exact ⟨v', hv'in, by dsimp [restoreVariant]; rw [hv'id, hvid], hv'nd⟩
+
+end RhizochromaStateVerification
 ```

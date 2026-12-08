@@ -198,4 +198,39 @@ describe('opentype: .notdef とグリフ内容', () => {
     expect([0x4f54544f, 0x00010000]).toContain(sig); // 'OTTO' or TrueType
     expect(buf.byteLength).toBeGreaterThan(200);
   });
+
+  it('書き出すのは採用中の案だけ (別の案の内容は含まれない)。採用を切り替えると内容が変わる', () => {
+    const store = new ProjectStore(createProject({ now: '2026-12-05T00:00:00Z' }), { now: () => 1 });
+    const key = store.ensureGlyph(0x3042);
+    store.addStroke(key, horizontalStroke(250)); // 案1: EM y=250 → フォント y=550
+    const v1 = store.getCanvas(key)!.activeVariantId;
+    store.createVariant(key); // 案2 を採用
+    store.addStroke(key, horizontalStroke(650)); // 案2: EM y=650 → フォント y=150
+    const bbox = () => parseFontBuffer(buildFont(store.project).font.toArrayBuffer()).charToGlyph('あ').getBoundingBox();
+    near(bbox().y1, 130);
+    near(bbox().y2, 170);
+    store.setActiveVariant(key, v1);
+    near(bbox().y1, 530);
+    near(bbox().y2, 570);
+  });
+
+  it('ゴミ箱の文字は書き出さない (skipped に trashed)。復元すると含まれる', () => {
+    const store = new ProjectStore(createProject({ now: '2026-12-05T00:00:00Z' }), { now: () => 1 });
+    for (const cp of [0x41, 0x20bb7]) store.addStroke(store.ensureGlyph(cp), horizontalStroke());
+    store.softDeleteGlyph('U+20BB7');
+    const built = buildFont(store.project);
+    expect(built.codePoints).toEqual([0x41]);
+    expect(built.skipped).toContainEqual({ key: 'U+20BB7', reason: 'trashed' });
+    expect(parseFontBuffer(built.font.toArrayBuffer()).charToGlyph('𠮷').index).toBe(0);
+    store.restoreGlyph('U+20BB7');
+    expect(buildFont(store.project).codePoints).toEqual([0x41, 0x20bb7]);
+  });
+
+  it('採用中の案が空 (別の案にだけ描いた) 文字は、既定ではフォントに含めない', () => {
+    const store = new ProjectStore(createProject({ now: '2026-12-05T00:00:00Z' }), { now: () => 1 });
+    const key = store.ensureGlyph(0x41);
+    store.addStroke(key, horizontalStroke());
+    store.createVariant(key); // 空の案を採用
+    expect(buildFont(store.project).codePoints).toEqual([]);
+  });
 });

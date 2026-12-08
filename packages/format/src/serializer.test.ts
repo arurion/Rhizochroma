@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { builtinPresets, savePresetAs } from './presets';
-import { createProject } from './schema';
+import { createProject, activeStrokes } from './schema';
 import { Autosaver, MemoryBackend, parseProject, serializeProject } from './serializer';
 import { ProjectStore } from './store';
 import { rng, strokeInput } from './testUtil';
@@ -23,7 +23,7 @@ describe('serializer', () => {
 
   it('cachedOutline を省いて保存しても、読み込み後に rawPoints から同じ輪郭を再構築できる', () => {
     const store = sampleStore();
-    const expected = store.getCanvas('U+20BB7')!.strokes[0]!.cachedOutline;
+    const expected = activeStrokes(store.getCanvas('U+20BB7')!)[0]!.cachedOutline;
     const text = serializeProject(store.project, { includeCachedOutline: false });
     expect(text).not.toContain('cachedOutline');
     expect(text.length).toBeLessThan(serializeProject(store.project).length);
@@ -31,7 +31,7 @@ describe('serializer', () => {
     if (!r.ok) throw new Error('unreachable');
     const store2 = new ProjectStore(r.value);
     store2.rebuildAllOutlines();
-    expect(store2.getCanvas('U+20BB7')!.strokes[0]!.cachedOutline).toEqual(expected);
+    expect(activeStrokes(store2.getCanvas('U+20BB7')!)[0]!.cachedOutline).toEqual(expected);
   });
 
   it('presetLibrary を渡すとカスタムプリセットのみ同梱し、標準 4 種は含めない', () => {

@@ -83,7 +83,7 @@ describe('Studio (スモーク: 実際にマウントして操作する)', () =>
     const stage = fixLayout();
     stroke(stage);
     await tick();
-    const strokes = ctrl.currentCanvas.strokes;
+    const strokes = ctrl.currentStrokes;
     expect(strokes).toHaveLength(1);
     expect(strokes[0]!.rawPoints.length).toBeGreaterThanOrEqual(7);
     expect(strokes[0]!.rawPoints[0]!.x).toBeCloseTo(100, 0); // (100 − 50)/500 × 1000
@@ -93,7 +93,7 @@ describe('Studio (スモーク: 実際にマウントして操作する)', () =>
     const undo = root.querySelector<HTMLButtonElement>('button[aria-label="元に戻す"]')!;
     expect(undo.disabled).toBe(false);
     undo.click();
-    expect(ctrl.currentCanvas.strokes).toHaveLength(0);
+    expect(ctrl.currentStrokes).toHaveLength(0);
     expect(root.querySelectorAll('.stroke-row')).toHaveLength(0);
   });
 
@@ -102,7 +102,7 @@ describe('Studio (スモーク: 実際にマウントして操作する)', () =>
     const stage = fixLayout();
     stage.dispatchEvent(pointer('pointerdown', { x: 10, y: 10 })); // 紙は 50..550
     stage.dispatchEvent(pointer('pointerup', { x: 20, y: 20 }));
-    expect(ctrl.currentCanvas.strokes).toHaveLength(0);
+    expect(ctrl.currentStrokes).toHaveLength(0);
   });
 
   it('スタイラス優先: 指とマウスでは描けず、ペンだけが描ける', () => {
@@ -111,9 +111,9 @@ describe('Studio (スモーク: 実際にマウントして操作する)', () =>
     ctrl.setPrefs({ stylusOnly: true });
     stroke(stage, 1, 'touch');
     stroke(stage, 2, 'mouse');
-    expect(ctrl.currentCanvas.strokes).toHaveLength(0);
+    expect(ctrl.currentStrokes).toHaveLength(0);
     stroke(stage, 3, 'pen');
-    expect(ctrl.currentCanvas.strokes).toHaveLength(1);
+    expect(ctrl.currentStrokes).toHaveLength(1);
   });
 
   it('スタイラス優先の切替は右ペインのスイッチと同期する', () => {
@@ -128,12 +128,12 @@ describe('Studio (スモーク: 実際にマウントして操作する)', () =>
     ctrl.addGlyphs('あ');
     const stage = fixLayout();
     stroke(stage, 1, 'touch'); // 1 本指で描く
-    expect(ctrl.currentCanvas.strokes).toHaveLength(1);
+    expect(ctrl.currentStrokes).toHaveLength(1);
     stage.dispatchEvent(pointer('pointerdown', { id: 11, pointerType: 'touch', x: 200, y: 300 }));
     stage.dispatchEvent(pointer('pointerdown', { id: 12, pointerType: 'touch', x: 260, y: 300 }));
     stage.dispatchEvent(pointer('pointerup', { id: 11, pointerType: 'touch', x: 200, y: 300 }));
     stage.dispatchEvent(pointer('pointerup', { id: 12, pointerType: 'touch', x: 260, y: 300 }));
-    expect(ctrl.currentCanvas.strokes).toHaveLength(0);
+    expect(ctrl.currentStrokes).toHaveLength(0);
   });
 
   it('2 本目の指が触れたら、描きかけのストロークは確定せず破棄される', () => {
@@ -145,7 +145,7 @@ describe('Studio (スモーク: 実際にマウントして操作する)', () =>
     stage.dispatchEvent(pointer('pointermove', { id: 22, pointerType: 'touch', x: 400, y: 300 }));
     stage.dispatchEvent(pointer('pointerup', { id: 21, pointerType: 'touch', x: 240, y: 210 }));
     stage.dispatchEvent(pointer('pointerup', { id: 22, pointerType: 'touch', x: 400, y: 300 }));
-    expect(ctrl.currentCanvas.strokes).toHaveLength(0);
+    expect(ctrl.currentStrokes).toHaveLength(0);
     expect(root.querySelector('.fit-btn')!.hasAttribute('hidden')).toBe(false); // ピンチでビューが動いた
   });
 
@@ -156,7 +156,7 @@ describe('Studio (スモーク: 実際にマウントして操作する)', () =>
     stage.dispatchEvent(pointer('pointerdown', { id: 9, pointerType: 'touch', x: 300, y: 300 }));
     stage.dispatchEvent(pointer('pointermove', { id: 1, pointerType: 'pen', x: 200, y: 220 }));
     stage.dispatchEvent(pointer('pointerup', { id: 1, pointerType: 'pen', x: 300, y: 240 }));
-    expect(ctrl.currentCanvas.strokes).toHaveLength(1);
+    expect(ctrl.currentStrokes).toHaveLength(1);
   });
 
   it('書き順リスト: 隠す・削除・ホバー・選択が動き、選択行にだけ並べ替えが出る', () => {
@@ -172,9 +172,9 @@ describe('Studio (スモーク: 実際にマウントして操作する)', () =>
     first.dispatchEvent(new Event('pointerleave'));
     expect(ctrl.hoverStrokeId).toBeNull();
     first.querySelector<HTMLButtonElement>('button[aria-label="この画を隠す"]')!.click();
-    expect(ctrl.currentCanvas.strokes[0]!.visible).toBe(false);
+    expect(ctrl.currentStrokes[0]!.visible).toBe(false);
     root.querySelectorAll<HTMLElement>('.stroke-row')[0]!.querySelector<HTMLButtonElement>('button[aria-label="この画を削除"]')!.click();
-    expect(ctrl.currentCanvas.strokes).toHaveLength(1);
+    expect(ctrl.currentStrokes).toHaveLength(1);
   });
 
   it('プリセットを選ぶと作業パネルが切り替わり、太さを動かすと「変更あり」が出て、元に戻せる', () => {
@@ -332,5 +332,95 @@ describe('Studio (スモーク: 実際にマウントして操作する)', () =>
     const stage = fixLayout();
     stroke(stage);
     expect(q('.stroke-row.is-selected .row-main').textContent).toBe('1 画目');
+  });
+
+  const btn = (scope: ParentNode, label: string) => scope.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+
+  it('案: 新規・複製・採用切替・ゴミ箱が右ペインで動く (採用中の案が強調される)', () => {
+    ctrl.addGlyphs('あ');
+    const stage = fixLayout();
+    stroke(stage);
+    expect(root.querySelectorAll('.variant-row')).toHaveLength(1);
+    btn(root, 'いまの案を複製して新しい案にする').click();
+    expect(root.querySelectorAll('.variant-row')).toHaveLength(2);
+    expect(q('.variant-row.is-selected .row-sub').textContent).toContain('採用中');
+    expect(ctrl.currentStrokes).toHaveLength(1); // 複製なのでストロークがある
+    btn(root, '新しい案を作る').click();
+    expect(root.querySelectorAll('.variant-row')).toHaveLength(3);
+    expect(ctrl.currentStrokes).toHaveLength(0);
+    const first = root.querySelectorAll<HTMLElement>('.variant-row')[0]!;
+    first.click(); // 採用切替
+    expect(ctrl.currentVariant.id).toBe(Number(first.dataset.id));
+    expect(ctrl.currentStrokes).toHaveLength(1);
+    btn(first, '案1 をゴミ箱へ').click();
+    expect(root.querySelectorAll('.variant-row')).toHaveLength(2);
+  });
+
+  it('文字をゴミ箱へ → 左のゴミ箱に出て、復元で戻る。完全削除は確認を出し、キャンセルなら消えない', () => {
+    ctrl.addGlyphs('あい');
+    expect(root.querySelectorAll('.glyph-row')).toHaveLength(3);
+    expect(root.querySelector('.glyph-row[data-key=".notdef"] .icon-btn')).toBeNull(); // .notdef に削除ボタンは無い
+    btn(q('.glyph-row[data-key="U+3042"]'), 'あ をゴミ箱へ').click();
+    expect(root.querySelectorAll('.glyph-row')).toHaveLength(2);
+    expect(q('.trash-toggle .row-sub').textContent).toBe('1');
+    q<HTMLButtonElement>('.trash-toggle').click(); // ゴミ箱を開く
+    expect(q('.trash .rows').hasAttribute('hidden')).toBe(false);
+    expect(root.querySelectorAll('.trash-row')).toHaveLength(1);
+
+    const win = window as unknown as { confirm: (m: string) => boolean };
+    const asked: string[] = [];
+    win.confirm = (m) => (asked.push(m), false);
+    btn(q('.trash-row'), 'あ を完全に削除…').click();
+    expect(asked[0]).toContain('完全に削除');
+    expect(ctrl.project.canvases['U+3042']).toBeDefined(); // キャンセルしたので残る
+
+    btn(q('.trash-row'), 'あ を復元').click();
+    expect(root.querySelectorAll('.glyph-row')).toHaveLength(3);
+    expect(root.querySelectorAll('.trash-row')).toHaveLength(0);
+
+    ctrl.trashGlyph('U+3042');
+    win.confirm = () => true;
+    btn(q('.trash-row'), 'あ を完全に削除…').click();
+    expect(ctrl.project.canvases['U+3042']).toBeUndefined();
+  });
+
+  it('表示中の文字をゴミ箱へ移すと、有効な文字に切り替わり、タイトルも更新される', () => {
+    ctrl.addGlyphs('あ');
+    expect(q('.title').textContent).toContain('U+3042');
+    btn(q('.glyph-row[data-key="U+3042"]'), 'あ をゴミ箱へ').click();
+    expect(q('.title').textContent).toContain('.notdef');
+  });
+
+  it('ゴミ箱の案は「この文字の案」として出て、復元しても採用中の案は変わらない', () => {
+    ctrl.addGlyphs('あ');
+    const stage = fixLayout();
+    stroke(stage);
+    btn(q('.variant-row'), '案1 をゴミ箱へ').click(); // 最後の案 → 空の案が補充される
+    q<HTMLButtonElement>('.trash-toggle').click();
+    const row = q('.trash-row');
+    expect(row.textContent).toContain('この文字の案');
+    const current = ctrl.currentVariant.id;
+    btn(row, '案1 を復元').click();
+    expect(ctrl.currentVariant.id).toBe(current);
+    expect(root.querySelectorAll('.variant-row')).toHaveLength(2);
+  });
+
+  it('元に戻す: 履歴が空でも、保存済みの画があれば有効 (フォールバック Undo)。文字ごとに独立する', () => {
+    ctrl.addGlyphs('あい');
+    ctrl.selectGlyph('U+3042');
+    ctrl.commitStroke([{ x: 100, y: 100, t: 0 }, { x: 300, y: 300, t: 30 }], 360);
+    const json = ctrl.projectJson();
+    ctrl.importProject(json); // 履歴は空になる
+    const undo = btn(root, '元に戻す');
+    ctrl.selectGlyph('U+3042');
+    expect(undo.disabled).toBe(false);
+    undo.click();
+    expect(ctrl.currentStrokes).toHaveLength(0);
+    expect(btn(root, 'やり直す').disabled).toBe(false);
+    ctrl.selectGlyph('U+3044');
+    expect(undo.disabled).toBe(true); // い は何も描いていない
+    ctrl.selectGlyph('U+3042');
+    btn(root, 'やり直す').click();
+    expect(ctrl.currentStrokes).toHaveLength(1);
   });
 });

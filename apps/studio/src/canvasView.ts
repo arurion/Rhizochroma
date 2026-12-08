@@ -139,8 +139,7 @@ export class CanvasView {
   #renderNow(): void {
     this.#renderGuides();
     if (this.#anim) return;
-    const canvas = this.#ctrl.currentCanvas;
-    this.#layered.renderCommitted(canvas.strokes, this.#ctrl.hoverStrokeId);
+    this.#layered.renderCommitted(this.#ctrl.currentStrokes, this.#ctrl.hoverStrokeId);
     this.#renderXray();
   }
 
@@ -166,7 +165,7 @@ export class CanvasView {
     clear(this.#xray);
     if (!this.#ctrl.prefs.xray) return;
     const u = 1000 / (this.#size * this.#view.zoom); // 1 画面 px あたりの EM 長 (点の大きさを画面上で一定に保つ)
-    for (const s of this.#ctrl.currentCanvas.strokes) {
+    for (const s of this.#ctrl.currentStrokes) {
       if (!s.visible) continue;
       const outline = strokeOutline(s);
       this.#xray.append(svgEl('path', { class: 'xray-outline', d: pathToSvgD(outline), 'vector-effect': 'non-scaling-stroke' }));
@@ -326,7 +325,7 @@ export class CanvasView {
   }
 
   startAnimation(): boolean {
-    const plan = planAnimation(this.#ctrl.currentCanvas.strokes);
+    const plan = planAnimation(this.#ctrl.currentStrokes);
     if (plan.total === 0) return false;
     this.#cancelDrawing();
     this.#xray.replaceChildren();
@@ -335,7 +334,7 @@ export class CanvasView {
     const tick = (now: number): void => {
       if (this.#anim !== anim) return;
       const frame = frameAt(plan, now - anim.start);
-      const strokes = this.#ctrl.currentCanvas.strokes;
+      const strokes = this.#ctrl.currentStrokes;
       const done = new Set(frame.doneIds);
       this.#layered.renderCommitted(strokes.filter((s) => done.has(s.id)), null);
       const part = frame.partial && strokes.find((s) => s.id === frame.partial!.strokeId);

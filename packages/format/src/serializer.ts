@@ -17,7 +17,10 @@ export function serializeProject(project: Project, opts: SerializeOptions = {}):
       Object.entries(project.canvases).map(([key, c]) => [
         key,
         opts.includeCachedOutline === false
-          ? { ...c, strokes: c.strokes.map(({ cachedOutline: _omit, ...s }) => s) }
+          ? {
+              ...c,
+              variants: c.variants.map((v) => ({ ...v, strokes: v.strokes.map(({ cachedOutline: _omit, ...s }) => s) })),
+            }
           : c,
       ]),
     ),

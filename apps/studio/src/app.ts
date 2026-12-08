@@ -31,6 +31,7 @@ export function mountApp(root: HTMLElement, ctrl: StudioController): MountedApp 
   const view = new CanvasView(ctrl);
   const helpers = {
     toast,
+    confirm: (m: string) => window.confirm(m),
     openSettings: () => settings.open(),
     toggleAnimation: () => {
       if (view.playing) view.stopAnimation();
@@ -86,8 +87,8 @@ export function mountApp(root: HTMLElement, ctrl: StudioController): MountedApp 
   function syncHeader(): void {
     const c = ctrl.currentCanvas;
     title.textContent = c.unicode === null ? '.notdef (未定義)' : `${c.label}  ${ctrl.currentKey}`;
-    undoBtn.disabled = !ctrl.store.canUndo;
-    redoBtn.disabled = !ctrl.store.canRedo;
+    undoBtn.disabled = !ctrl.canUndo;
+    redoBtn.disabled = !ctrl.canRedo;
   }
 
   const unsub = ctrl.subscribe((reason) => {

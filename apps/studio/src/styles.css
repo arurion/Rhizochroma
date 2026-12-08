@@ -168,8 +168,8 @@ button, input { font: inherit; color: inherit; }
 }
 .glyph-char { flex: none; width: 32px; font-size: 22px; line-height: 1; text-align: center; }
 .tag { flex: none; padding: 1px 6px; border-radius: var(--radius); background: rgb(244 114 182 / 0.22); color: #9d174d; font-size: 11px; }
-.stroke-row { padding: 0 2px 0 0; }
-.stroke-row .row-hit {
+.has-actions { padding: 0 2px 0 0; }
+.row-hit {
   flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px;
   min-height: var(--tap); padding: 0 12px; border: 0; background: none; text-align: left; cursor: pointer;
 }
@@ -177,7 +177,12 @@ button, input { font: inherit; color: inherit; }
 .row-actions { display: flex; flex: none; }
 .only-selected { display: none; }
 .stroke-row.is-selected .only-selected { display: inline-grid; }
-.stroke-row .icon-btn { width: 40px; }
+.has-actions .icon-btn { width: 40px; }
+.head-actions { display: flex; }
+.trash { margin-top: 12px; padding-top: 4px; }
+.trash-toggle { color: var(--text-sub); font-size: 13px; }
+.trash-row .row-main { font-size: 14px; }
+.danger-btn { color: var(--danger); }
 
 /* ---- 項目 ---- */
 .group { padding: 6px 0 4px; }

@@ -14,6 +14,10 @@ import {
   Autosaver,
   NOTDEF_KEY,
   ProjectStore,
+  activeStrokes,
+  activeVariant,
+  liveVariants,
+  trashedVariants,
   builtinPresets,
   createProject,
   customPresets,
@@ -37,6 +41,7 @@ import {
   type Project,
   type SavePresetResult,
   type Stroke,
+  type Variant,
 } from '@rhizochroma/format';
 import { loadPrefs, savePrefs, type Prefs } from './prefs';
 
@@ -53,7 +58,9 @@ export interface GlyphEntry {
   key: string;
   codePoint: number | null;
   label: string;
+  /** 採用中の案の画数 */
   strokeCount: number;
+  variantCount: number;
 }
 
 export type SaveState = 'idle' | 'pending' | 'saving' | 'saved' | 'error';
@@ -140,6 +147,26 @@ export class StudioController {
   get currentCanvas(): Canvas {
     return this.#store.project.canvases[this.#key]!;
   }
+  /** 採用中の案 (描く先・書き出す対象) */
+  get currentVariant(): Variant {
+    return activeVariant(this.currentCanvas);
+  }
+  get currentStrokes(): Stroke[] {
+    return activeStrokes(this.currentCanvas);
+  }
+  get currentVariants(): Variant[] {
+    return liveVariants(this.currentCanvas);
+  }
+  get currentTrashedVariants(): Variant[] {
+    return trashedVariants(this.currentCanvas);
+  }
+  /** 元に戻せるか。履歴が空でも、保存済みのストロークがあればフォールバック Undo できる (文字・案ごとに独立)。 */
+  get canUndo(): boolean {
+    return this.#store.canUndo(this.#key);
+  }
+  get canRedo(): boolean {
+    return this.#store.canRedo(this.#key);
+  }
   get library(): readonly PenPreset[] {
     return this.#library;
   }
@@ -174,13 +201,21 @@ export class StudioController {
     );
   }
 
+  #entry(key: string, c: Canvas): GlyphEntry {
+    return { key, codePoint: c.unicode, label: c.label, strokeCount: activeStrokes(c).length, variantCount: liveVariants(c).length };
+  }
+  /** ゴミ箱に入っていない文字 */
   glyphEntries(): GlyphEntry[] {
-    return Object.entries(this.#store.project.canvases).map(([key, c]) => ({
-      key,
-      codePoint: c.unicode,
-      label: c.label,
-      strokeCount: c.strokes.length,
-    }));
+    return Object.entries(this.#store.project.canvases)
+      .filter(([, c]) => c.deletedAt === null)
+      .map(([key, c]) => this.#entry(key, c));
+  }
+  /** ゴミ箱の文字 (新しくゴミ箱に入れた順) */
+  trashedGlyphs(): GlyphEntry[] {
+    return Object.entries(this.#store.project.canvases)
+      .filter(([, c]) => c.deletedAt !== null)
+      .sort((x, y) => (y[1].deletedAt ?? 0) - (x[1].deletedAt ?? 0))
+      .map(([key, c]) => this.#entry(key, c));
   }
 
   subscribe(l: Listener): () => void {
@@ -190,7 +225,8 @@ export class StudioController {
 
   // ---- 文字 ----
   selectGlyph(key: string): boolean {
-    if (!this.#store.project.canvases[key]) return false;
+    const c = this.#store.project.canvases[key];
+    if (!c || c.deletedAt !== null) return false;
     this.#key = key;
     this.#hover = null;
     this.#selected = null;
@@ -198,19 +234,69 @@ export class StudioController {
     return true;
   }
 
-  /** 入力文字列を、サロゲートペアを分裂させずに文字として追加する。最後に処理した文字を選択する。 */
-  addGlyphs(text: string): { added: number[]; existing: number[]; invalid: string[] } {
+  /**
+   * 入力文字列を、サロゲートペアを分裂させずに文字として追加する。最後に処理した文字を選択する。
+   * ゴミ箱にある文字は、削除前の内容ごと復元する。
+   */
+  addGlyphs(text: string): { added: number[]; existing: number[]; restored: number[]; invalid: string[] } {
     const { scalars, invalid } = splitScalars(text);
     const added: number[] = [];
     const existing: number[] = [];
+    const restored: number[] = [];
     for (const cp of uniqueScalars(scalars)) {
-      const exists = this.#store.project.canvases[glyphKey(cp)] !== undefined;
+      const c = this.#store.project.canvases[glyphKey(cp)];
       this.#store.ensureGlyph(cp);
-      (exists ? existing : added).push(cp);
+      if (!c) added.push(cp);
+      else if (c.deletedAt !== null) restored.push(cp);
+      else existing.push(cp);
     }
-    const last = [...added, ...existing].pop();
+    const last = [...added, ...restored, ...existing].pop();
     if (last !== undefined) this.selectGlyph(glyphKey(last));
-    return { added, existing, invalid };
+    return { added, existing, restored, invalid };
+  }
+
+  // ---- 文字のゴミ箱 (2 段階削除) ----
+  /** ゴミ箱へ移す (ストロークは消えない)。`.notdef` は不可。 */
+  trashGlyph(key: string): boolean {
+    return this.#store.softDeleteGlyph(key);
+  }
+  restoreGlyph(key: string): boolean {
+    return this.#store.restoreGlyph(key);
+  }
+  /** 完全に削除する (元に戻せない)。確認は UI の責任。 */
+  purgeGlyph(key: string): boolean {
+    return this.#store.purgeGlyph(key);
+  }
+
+  // ---- 採用候補 (Variants) ----
+  newVariant(): Variant {
+    const v = this.#store.createVariant(this.#key);
+    this.#validateSelection();
+    return v;
+  }
+  duplicateVariant(vid: number = this.currentVariant.id): Variant {
+    const v = this.#store.createVariant(this.#key, { duplicateFrom: vid });
+    this.#validateSelection();
+    return v;
+  }
+  setVariant(vid: number): boolean {
+    const ok = this.#store.setActiveVariant(this.#key, vid);
+    if (ok) this.#validateSelection();
+    return ok;
+  }
+  renameVariant(vid: number, name: string): boolean {
+    return this.#store.renameVariant(this.#key, vid, name);
+  }
+  trashVariant(vid: number): boolean {
+    const ok = this.#store.softDeleteVariant(this.#key, vid);
+    if (ok) this.#validateSelection();
+    return ok;
+  }
+  restoreVariant(vid: number): boolean {
+    return this.#store.restoreVariant(this.#key, vid);
+  }
+  purgeVariant(vid: number): boolean {
+    return this.#store.purgeVariant(this.#key, vid);
   }
 
   // ---- ペン ----
@@ -304,12 +390,12 @@ export class StudioController {
     return stroke;
   }
   undo(): boolean {
-    const ok = this.#store.undo();
+    const ok = this.#store.undo(this.#key);
     if (ok) this.#validateSelection();
     return ok;
   }
   redo(): boolean {
-    const ok = this.#store.redo();
+    const ok = this.#store.redo(this.#key);
     if (ok) this.#validateSelection();
     return ok;
   }
@@ -319,17 +405,17 @@ export class StudioController {
     return ok;
   }
   toggleVisible(id: number): boolean {
-    const s = this.currentCanvas.strokes.find((x) => x.id === id);
+    const s = this.currentStrokes.find((x) => x.id === id);
     return s ? this.#store.setStrokeVisible(this.#key, id, !s.visible) : false;
   }
   /** 書き順を delta 画だけ前後に動かす (-1 = 1 つ前へ) */
   moveStroke(id: number, delta: number): boolean {
-    const i = this.currentCanvas.strokes.findIndex((s) => s.id === id);
+    const i = this.currentStrokes.findIndex((s) => s.id === id);
     return i < 0 ? false : this.#store.moveStroke(this.#key, id, i + delta);
   }
   /** 今のペンを、描いた時点のキャンバス寸法のまま既存の 1 画へ適用する (rawPoints から再構築・Undo 可) */
   applyPenToStroke(id: number): boolean {
-    const s = this.currentCanvas.strokes.find((x) => x.id === id);
+    const s = this.currentStrokes.find((x) => x.id === id);
     if (!s) return false;
     return this.#store.updateStroke(this.#key, id, {
       preset: this.currentPreset.name,
@@ -367,12 +453,12 @@ export class StudioController {
     const built = buildFontBuffer(this.#store.project);
     return { name: 'rhizochroma.otf', buffer: built };
   }
-  /** フォントに含まれる (ストロークのある) 文字のコードポイント */
+  /** フォントに含まれる文字 (ゴミ箱でなく、採用中の案にストロークがある) のコードポイント */
   fontCodePoints(): number[] {
     const out: number[] = [];
     for (const [key, c] of Object.entries(this.#store.project.canvases)) {
       const cp = parseGlyphKey(key);
-      if (cp !== null && c.strokes.some((s) => s.visible)) out.push(cp);
+      if (cp !== null && c.deletedAt === null && activeStrokes(c).some((s) => s.visible)) out.push(cp);
     }
     return out.sort((a, b) => a - b);
   }
@@ -409,8 +495,8 @@ export class StudioController {
 
   // ---- 内部 ----
   #firstKey(): string {
-    const keys = Object.keys(this.#store.project.canvases);
-    return keys.find((k) => k !== NOTDEF_KEY) ?? NOTDEF_KEY;
+    const live = Object.entries(this.#store.project.canvases).filter(([, c]) => c.deletedAt === null);
+    return live.find(([k]) => k !== NOTDEF_KEY)?.[0] ?? NOTDEF_KEY;
   }
   #replaceStore(store: ProjectStore): void {
     this.#unsubStore();
@@ -424,13 +510,17 @@ export class StudioController {
   }
   #attachStore(): void {
     this.#unsubStore = this.#store.subscribe((_p, reason) => {
+      // 表示中の文字がゴミ箱に入った・完全に削除されたときは、有効な文字へ切り替えてから通知する
+      const cur = this.#store.project.canvases[this.#key];
+      if (!cur || cur.deletedAt !== null) this.#key = this.#firstKey();
       this.#validateSelection(false);
       this.#scheduleSave();
       this.#emit(`store:${reason}`);
     });
   }
   #validateSelection(emit = true): void {
-    const ids = new Set(this.#store.project.canvases[this.#key]?.strokes.map((s) => s.id));
+    const cur = this.#store.project.canvases[this.#key];
+    const ids = new Set((cur ? activeStrokes(cur) : []).map((s) => s.id));
     if (this.#selected !== null && !ids.has(this.#selected)) this.#selected = null;
     if (this.#hover !== null && !ids.has(this.#hover)) this.#hover = null;
     if (emit) this.#emit('selection');

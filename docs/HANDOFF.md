@@ -3,15 +3,16 @@
 > 別セッションへ引き継ぐときは、まずこのファイルと `SPEC.md` を読むこと。
 > **作業のたびに「現在の状態」「次にやること」「決定事項」を更新してコミットする。**
 
-最終更新: Step 4 完了・マージ済み (PR #4)。次は Step 5 と Android 実機確認
+最終更新: PR B (採用候補・ゴミ箱・独立 Undo) 完了・マージ済み。次は PR C (マルチプロジェクト) → Step 5
 
 ## 現在の状態
 
-- **Step 1〜3 完了・マージ済み** (PR #1〜#3): core / format / exporter。
-- **Step 4 完了・マージ済み** (PR #4、ブランチ `step4/studio`)。
-  - `apps/studio` 新設 (Vite + TypeScript、フレームワーク無し)。`controller.ts` (状態と操作、DOM 非依存) / `canvasView.ts` (描画・ジェスチャ・ガイド・X-Ray・アニメーション) / `panels.ts` / `settings.ts` / `app.ts` (組み立て) / `styles.css`。
-  - **GitHub Pages 公開**: `.github/workflows/pages.yml` (`main` への push で `npm run check` → ビルド → デプロイ)。Pages は API で有効化済み (ビルド方式: GitHub Actions)。URL: **https://arurion.github.io/Rhizochroma/**。CI (`ci.yml`) にも `npm run build` を追加。
-- テスト: `npm run check` (型チェック + vitest 約 205 件)。studio は happy-dom で**アプリ全体を実際にマウントして操作するスモークテスト**を含む。
+- **Step 1〜4 完了・マージ済み**: core / format / exporter / studio (GitHub Pages 公開済み)。
+- **実機確認を受けた追加対応** (ユーザー要望を小さな PR に分けて実施):
+  - **PR #5 (A)**: Rococo の終端抜きを速度・加速度・躍度の力学モデルへ (SPEC §2.2.3)。
+  - **PR #6**: 右上の筆アイコンのパス崩れ修正 (全アイコンを描画して目視確認)。
+  - **PR B (本 PR)**: 採用候補 (Variants)・2 段階削除 (ゴミ箱 → 完全削除)・文字×案ごとの独立 Undo とフォールバック Undo・旧形式 (`1.0.x`) の自動移行。SPEC §3.5 / §6.3 (Lean 定理17〜26)。
+- **未着手**: PR C (アプリ内マルチプロジェクト、Lean 定理24)、Step 5 (sketchEdit / weightMorph / hinting)。
 
 ## 次にやること
 
@@ -26,6 +27,13 @@ Pages の URL を Android Chrome (スマートフォン・タブレット) で�
 5. **ドロワー**: 狭い画面で「文字」が左から、「道具/画数」が右から出るか。ノッチ・ジェスチャバーに被らないか (safe-area)。
 6. **ガラス効果**: 透けと文字の読みやすさ。設定でオフにしたときの見た目。
 7. 気づいた使いにくさ (ボタンの大きさ、ペイン幅、キャンバスの余白など)。
+
+### C. PR C: アプリ内マルチプロジェクト (ユーザー要望 4)
+
+1. IndexedDB に複数プロジェクトを保存 (`.rhizo.json` を経由しない)。UI のプロジェクト切替メニューから 新規・切替・名前変更・複製・削除。
+2. **Lean 定理24 (`deleteProjectSafe_valid`)**: アクティブ中のプロジェクトや最後の 1 件を削除しても、代替または新規の既定プロジェクトへ切り替え、常に有効なアクティブがあること (`removeProjById` / `deleteProjectSafe` を `format/src/workspace.ts` に純関数で写す)。
+3. 既存の自動保存 (`kv` ストアの `autosave`) は、初回起動時に最初のプロジェクトとして移行すること。
+4. コントローラの `Autosaver` は、アクティブなプロジェクト ID ごとに保存する形へ。
 
 ### B. Step 5 (拡張機能、SPEC §3.3)
 
@@ -70,6 +78,21 @@ Pages の URL を Android Chrome (スマートフォン・タブレット) で�
 - フォントは CFF (`OTTO`) の `.otf`。`unitsPerEm` は 16..16384 の整数に丸める。出力座標は整数に丸められるため、幾何の比較テストは ±1.5 (フィッティング許容 0.8 + 丸め) で行っている。
 - **SVG**: EM スクエアの `viewBox="0 0 1000 1000"`、ストロークごとに 1 つの `<path>`。色は `#hex` か英字の色名のみ通し、それ以外は黒 (属性への注入防止)。`cachedOutline` が無ければ確定モードで再構築。
 - **Canvas2D** (`LayeredCanvas`): DOM 非依存の最小インターフェース (`CanvasLike` / `Ctx2DLike`) で、テストは記録型の偽コンテキストで行う。描画中は preview 層だけ、確定層はストローク/ホバー変更時だけ再描画。バッファ一辺は `computeBufferSize` で DPR 上限 3・最大面積 8,388,608 px² にクランプ (SPEC §5.2)。
+
+### 採用候補・ゴミ箱・Undo (PR B)
+- **データモデル**: `Canvas = { …, deletedAt, activeVariantId, variants: Variant[] }`、`Variant = { id, name, deletedAt, strokes }`。`Project.nextVariantId` を追加。`formatVersion` は **1.1.0** (旧 1.0.x は読み込み時に単一の案へ自動移行し、案 ID を割り当てる)。コードからは `activeStrokes(canvas)` / `activeVariant(canvas)` を使う (canvas.strokes は無い)。
+- **ストア API**: ストローク操作は「その文字の採用中の案」に対して行う。`undo(key)` / `redo(key)` / `canUndo(key)` / `canRedo(key)` は文字キーを取る。履歴は `文字キー#案ID` ごとに独立 (Lean 定理23)。案の作成・複製・切替・名前変更・ゴミ箱・復元・完全削除、文字のゴミ箱・復元・完全削除は **Undo 履歴に載せない** (ゴミ箱自体が安全網)。
+- **フォールバック Undo**: 履歴が空でも、採用中の案に保存済みのストロークがあれば `canUndo` は真で、最後の 1 画を取り消して Redo に積む (Lean 定理22)。副作用として、履歴上限 (`maxHistory`) を超えて古くなった画も、フォールバックで取り消せる。
+- **`.notdef`**: ゴミ箱にも完全削除にも入らない (ストアで拒否)。検証 (`validateProject`) でも `deletedAt` を `null` に直す。
+- **最後の有効な案**: ゴミ箱へ移すと空の案を補充して採用 (`trash.ts` の `softDeleteVariantSafe`、Lean 定理25)。復元は採用中の案を変えない (定理26)。ゴミ箱の文字を `ensureGlyph` で再追加すると復元される (UI では「ゴミ箱から復元」と表示)。
+- **書き出し**: SVG と .otf は**採用中の案だけ**。ゴミ箱の文字は .otf から除外 (`skipped` に `trashed`)。採用中の案が空の文字は既定で含めない。
+- **UI**: 右ペインに「案」セクション (新規・複製・採用切替・ゴミ箱へ)、左ペインに文字行のゴミ箱ボタンと下部の「ゴミ箱」(復元・完全削除、完全削除は `confirm`)。表示中の文字がゴミ箱・完全削除になったら、コントローラが有効な文字へ切り替えてから通知する。
+- **未実装 (要望にあった「可能なら」)**: Undo/Redo スタック自体の IndexedDB 保持。履歴は同一セッション内のみで、リロード後はフォールバック Undo (保存済みの画を後ろから 1 画ずつ) が代わりになる。やるなら、履歴は strokes の複製を含むため、プロジェクトとは別のレコード (`history:<projectId>`) にするのがよい。
+- **未実装 (UI)**: 案の名前変更 (ストアには `renameVariant` がある。名前は「案N」の自動付与のみ)。
+
+### Rococo の力学モデル (PR A)
+- `smoothedKinematics` (sv/sa/sj = MA3、dt 下限 0.008s) → 終端域 (min(全長×taperRatio, taperMaxPx)、最低末尾 3 点) の maxSV・avgSA・maxPosSJ → `gate` → 強さ `gate·u^power`。`liveRatio` はプレビュー時にゲートへ掛ける。係数は詳細設定の 14 本のスライダーで調整・保存できる (`taperSpeedGate` は廃止)。
+- 減速して止めたトメでも、終端域に速い点が混じると gate が微小な正 (≈0.05) になりうる。気になるなら `accelWeight` を上げる。
 
 ### studio (Step 4)
 - **フレームワーク無し** (Vite + TypeScript + 小さな `h()` ヘルパ)。依存は vite / happy-dom (devDependencies) のみ。UI の状態は `StudioController` に集約し、DOM から独立してテストできる。

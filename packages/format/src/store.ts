@@ -1,7 +1,8 @@
 import { buildStrokeOutline, sanitizeStrokeOptions, type PathCommand, type RawPoint, type StrokeOptions } from '@rhizochroma/core';
-import { createCanvasForCodePoint, type Canvas, type Project, type Stroke } from './schema';
+import { activeVariant, createCanvasForCodePoint, type Canvas, type Project, type Stroke, type Variant } from './schema';
 import { insertAt, removeAt, updateOptionsById } from './strokeList';
-import { glyphKey, isUnicodeScalar } from './unicode';
+import { popLast, purgeGlyph as purgeGlyphList, restoreVariant as restoreVariantBox, softDeleteOne, softDeleteVariantSafe } from './trash';
+import { NOTDEF_KEY, glyphKey, isUnicodeScalar } from './unicode';
 
 export interface StrokeInput {
   /** 描いたときに選んだプリセット名 (由来の表示用) */
@@ -20,34 +21,42 @@ interface RebuildState {
 }
 
 type Action =
-  | { kind: 'add'; key: string; index: number; stroke: Stroke }
-  | { kind: 'delete'; key: string; index: number; stroke: Stroke }
-  | { kind: 'update'; key: string; id: number; before: RebuildState; after: RebuildState }
-  | { kind: 'move'; key: string; id: number; from: number; to: number }
-  | { kind: 'visible'; key: string; id: number; before: boolean; after: boolean };
+  | { kind: 'add'; key: string; vid: number; index: number; stroke: Stroke }
+  | { kind: 'delete'; key: string; vid: number; index: number; stroke: Stroke }
+  | { kind: 'update'; key: string; vid: number; id: number; before: RebuildState; after: RebuildState }
+  | { kind: 'move'; key: string; vid: number; id: number; from: number; to: number }
+  | { kind: 'visible'; key: string; vid: number; id: number; before: boolean; after: boolean };
+
+interface History {
+  undo: Action[];
+  redo: Action[];
+}
 
 export interface StoreOptions {
   /** 現在時刻 (ms)。テストで固定できる。 */
   now?: () => number;
-  /** Undo 履歴の最大件数 (既定 500)。超えた分は古い方から捨てる。 */
+  /** 各文字・各候補ごとの Undo 履歴の最大件数 (既定 500)。超えた分は古い方から捨てる。 */
   maxHistory?: number;
 }
 
 export type StoreListener = (project: Project, reason: string) => void;
 
+const emptyVariant = (id: number, name: string): Variant => ({ id, name, deletedAt: null, strokes: [] });
+
 /**
- * 非破壊プロジェクトストア。書き順保持配列・ピンポイント削除・パラメータ後付け変更・並べ替え・
- * 位置復元 Undo/Redo を提供する (Lean 定理5〜8)。
+ * 非破壊プロジェクトストア。書き順保持配列・ピンポイント削除・パラメータ後付け変更・並べ替え・位置復元 Undo/Redo、
+ * 採用候補 (Variants)、2 段階削除 (ゴミ箱 → 完全削除) を提供する。
  *
- * - Project は変更のたびに新しいオブジェクトに置き換わる (UI は参照比較で更新できる)。
- * - 削除の Undo は元の書き順位置 (index) へ挿入して完全復元する。
- * - ストローク ID はプロジェクト全体で単調増加し、Undo でも再利用されない。
+ * - Undo/Redo は **文字 × 採用候補ごとに独立**して持つ。別の文字・別の案の操作は互いに影響しない (Lean 定理23)。
+ * - 履歴が空でも、採用中の候補に保存済みのストロークがあれば、Undo で最後の 1 画を取り消せる
+ *   (リロード後・過去データを開いた直後のフォールバック Undo。Redo で元に戻る)。
+ * - ストロークの操作はすべて「その文字の採用中の候補」に対して行う。
+ * - ストローク ID・候補 ID はプロジェクト全体で単調増加し、Undo でも再利用されない。
  * - cachedOutline は rawPoints + options から確定モード (final) で再構築する。
  */
 export class ProjectStore {
   #project: Project;
-  #undo: Action[] = [];
-  #redo: Action[] = [];
+  readonly #hist = new Map<string, History>();
   readonly #listeners = new Set<StoreListener>();
   readonly #now: () => number;
   readonly #maxHistory: number;
@@ -61,12 +70,6 @@ export class ProjectStore {
   get project(): Project {
     return this.#project;
   }
-  get canUndo(): boolean {
-    return this.#undo.length > 0;
-  }
-  get canRedo(): boolean {
-    return this.#redo.length > 0;
-  }
 
   subscribe(listener: StoreListener): () => void {
     this.#listeners.add(listener);
@@ -77,22 +80,152 @@ export class ProjectStore {
     return this.#project.canvases[key];
   }
 
-  /** 文字 (Unicode スカラ値) のキャンバスを用意してキーを返す。履歴には載せない。 */
+  /** 履歴がある、または採用中の候補に保存済みのストロークがある (フォールバック Undo)。 */
+  canUndo(key: string): boolean {
+    const c = this.#project.canvases[key];
+    if (!c) return false;
+    const v = activeVariant(c);
+    return (this.#hist.get(this.#hk(key, v.id))?.undo.length ?? 0) > 0 || v.strokes.length > 0;
+  }
+  canRedo(key: string): boolean {
+    const c = this.#project.canvases[key];
+    return c ? (this.#hist.get(this.#hk(key, activeVariant(c).id))?.redo.length ?? 0) > 0 : false;
+  }
+
+  // ---- 文字 ----
+
+  /** 文字 (Unicode スカラ値) のキャンバスを用意してキーを返す。ゴミ箱にあれば復元する。履歴には載せない。 */
   ensureGlyph(cp: number): string {
     if (!isUnicodeScalar(cp)) throw new RangeError(`Not a Unicode scalar value: ${String(cp)}`);
     const key = glyphKey(cp);
-    if (!this.#project.canvases[key]) {
+    const existing = this.#project.canvases[key];
+    if (!existing) {
+      const vid = this.#project.nextVariantId;
       this.#project = {
         ...this.#project,
-        canvases: { ...this.#project.canvases, [key]: createCanvasForCodePoint(cp) },
+        nextVariantId: vid + 1,
+        canvases: { ...this.#project.canvases, [key]: createCanvasForCodePoint(cp, vid) },
       };
       this.#notify('ensureGlyph');
+    } else if (existing.deletedAt !== null) {
+      this.restoreGlyph(key);
     }
     return key;
   }
 
+  /** 文字ごとゴミ箱へ移す (ストロークは消えない)。`.notdef` は不可。 */
+  softDeleteGlyph(key: string): boolean {
+    const c = this.#project.canvases[key];
+    if (!c || c.deletedAt !== null) return false;
+    const next = softDeleteOne(key, { key, isNotdef: key === NOTDEF_KEY, deleted: false });
+    if (!next.deleted) return false;
+    this.#setCanvas(key, { ...c, deletedAt: this.#now() });
+    this.#notify('softDeleteGlyph');
+    return true;
+  }
+
+  restoreGlyph(key: string): boolean {
+    const c = this.#project.canvases[key];
+    if (!c || c.deletedAt === null) return false;
+    this.#setCanvas(key, { ...c, deletedAt: null });
+    this.#notify('restoreGlyph');
+    return true;
+  }
+
+  /** 完全に削除する (元に戻せない)。`.notdef` は不可。確認ダイアログは呼び出し側の責任。 */
+  purgeGlyph(key: string): boolean {
+    const c = this.#project.canvases[key];
+    if (!c) return false;
+    const kept = purgeGlyphList(key, [{ key, isNotdef: key === NOTDEF_KEY, deleted: c.deletedAt !== null }]);
+    if (kept.length > 0) return false;
+    const { [key]: _removed, ...rest } = this.#project.canvases;
+    this.#project = { ...this.#project, canvases: rest };
+    for (const k of [...this.#hist.keys()]) if (k.startsWith(`${key}#`)) this.#hist.delete(k);
+    this.#notify('purgeGlyph');
+    return true;
+  }
+
+  // ---- 採用候補 (Variants) ----
+
+  /** 新しい案を作って採用する。duplicateFrom を渡すと、その案のストロークを複製 (新しい ID) する。 */
+  createVariant(key: string, opts: { name?: string; duplicateFrom?: number } = {}): Variant {
+    const c = this.#canvas(key);
+    const id = this.#project.nextVariantId;
+    let nextStrokeId = this.#project.nextStrokeId;
+    let strokes: Stroke[] = [];
+    const src = opts.duplicateFrom === undefined ? undefined : c.variants.find((v) => v.id === opts.duplicateFrom);
+    if (src) {
+      strokes = src.strokes.map((s) => ({
+        ...s,
+        id: nextStrokeId++,
+        rawPoints: s.rawPoints.map((p) => ({ ...p })),
+        ...(s.cachedOutline ? { cachedOutline: s.cachedOutline.map((x) => ({ ...x })) } : {}),
+      }));
+    }
+    const variant: Variant = { id, name: opts.name?.trim() || `案${c.variants.length + 1}`, deletedAt: null, strokes };
+    this.#project = { ...this.#project, nextVariantId: id + 1, nextStrokeId };
+    this.#setCanvas(key, { ...c, activeVariantId: id, variants: [...c.variants, variant] });
+    this.#notify('createVariant');
+    return variant;
+  }
+
+  /** 採用する案を切り替える (ゴミ箱にある案は不可)。 */
+  setActiveVariant(key: string, vid: number): boolean {
+    const c = this.#canvas(key);
+    if (c.activeVariantId === vid || !c.variants.some((v) => v.id === vid && v.deletedAt === null)) return false;
+    this.#setCanvas(key, { ...c, activeVariantId: vid });
+    this.#notify('setActiveVariant');
+    return true;
+  }
+
+  renameVariant(key: string, vid: number, name: string): boolean {
+    const c = this.#canvas(key);
+    const trimmed = name.trim();
+    if (trimmed === '' || !c.variants.some((v) => v.id === vid)) return false;
+    this.#setCanvas(key, { ...c, variants: c.variants.map((v) => (v.id === vid ? { ...v, name: trimmed } : v)) });
+    this.#notify('renameVariant');
+    return true;
+  }
+
+  /**
+   * 案をゴミ箱へ移す (ストロークは消えない)。常に有効な案が 1 つ以上ある状態を保つ:
+   * 最後の有効な案を消したときは、空の新しい案を補充して採用する (Lean 定理25)。
+   */
+  softDeleteVariant(key: string, vid: number): boolean {
+    const c = this.#canvas(key);
+    if (!c.variants.some((v) => v.id === vid && v.deletedAt === null)) return false;
+    const fid = this.#project.nextVariantId;
+    const next = softDeleteVariantSafe(vid, emptyVariant(fid, `案${c.variants.length + 1}`), c, this.#now());
+    this.#project = { ...this.#project, nextVariantId: fid + 1 };
+    this.#setCanvas(key, { ...c, activeVariantId: next.activeVariantId, variants: next.variants });
+    this.#notify('softDeleteVariant');
+    return true;
+  }
+
+  /** ゴミ箱から案を戻す。いま採用中の案は上書きせず、共存させる (Lean 定理26)。 */
+  restoreVariant(key: string, vid: number): boolean {
+    const c = this.#canvas(key);
+    if (!c.variants.some((v) => v.id === vid && v.deletedAt !== null)) return false;
+    const next = restoreVariantBox(vid, c);
+    this.#setCanvas(key, { ...c, variants: next.variants });
+    this.#notify('restoreVariant');
+    return true;
+  }
+
+  /** ゴミ箱にある案を完全に削除する (元に戻せない)。有効な案は消せない。 */
+  purgeVariant(key: string, vid: number): boolean {
+    const c = this.#canvas(key);
+    if (!c.variants.some((v) => v.id === vid && v.deletedAt !== null)) return false;
+    this.#setCanvas(key, { ...c, variants: c.variants.filter((v) => v.id !== vid) });
+    this.#hist.delete(this.#hk(key, vid));
+    this.#notify('purgeVariant');
+    return true;
+  }
+
+  // ---- ストローク (採用中の案に対する操作) ----
+
   addStroke(key: string, input: StrokeInput, index?: number): Stroke {
-    const strokes = this.#strokes(key);
+    const { vid, strokes } = this.#active(key);
     if (input.rawPoints.length === 0) throw new RangeError('rawPoints must not be empty');
     const options = sanitizeStrokeOptions(input.options);
     const rawPoints = input.rawPoints.map((p) => ({ ...p }));
@@ -108,26 +241,26 @@ export class ProjectStore {
     };
     const at = Math.min(Math.max(Math.trunc(index ?? strokes.length), 0), strokes.length);
     this.#project = { ...this.#project, nextStrokeId: stroke.id + 1 };
-    this.#setStrokes(key, insertAt(at, stroke, strokes));
-    this.#commit({ kind: 'add', key, index: at, stroke }, 'addStroke');
+    this.#setStrokes(key, vid, insertAt(at, stroke, strokes));
+    this.#commit({ kind: 'add', key, vid, index: at, stroke }, 'addStroke');
     return stroke;
   }
 
   /** 特定の 1 画だけを削除する。他のストロークは一切変更されない。 */
   deleteStroke(key: string, id: number): Stroke | null {
-    const strokes = this.#strokes(key);
+    const { vid, strokes } = this.#active(key);
     const index = strokes.findIndex((s) => s.id === id);
     const removed = removeAt(index, strokes);
     if (!removed) return null;
     const [stroke, rest] = removed;
-    this.#setStrokes(key, rest);
-    this.#commit({ kind: 'delete', key, index, stroke }, 'deleteStroke');
+    this.#setStrokes(key, vid, rest);
+    this.#commit({ kind: 'delete', key, vid, index, stroke }, 'deleteStroke');
     return stroke;
   }
 
   /** プリセットや太さなどを後付けで変更し、rawPoints から輪郭を再構築する。書き順・ID は不変。 */
   updateStroke(key: string, id: number, patch: { preset?: string; options?: StrokeOptions }): boolean {
-    const strokes = this.#strokes(key);
+    const { vid, strokes } = this.#active(key);
     const cur = strokes.find((s) => s.id === id);
     if (!cur) return false;
     const options = patch.options ? sanitizeStrokeOptions(patch.options) : cur.options;
@@ -141,28 +274,29 @@ export class ProjectStore {
       options,
       cachedOutline: buildStrokeOutline(cur.rawPoints, options, { final: true, simplify: true }),
     };
-    this.#applyState(key, id, after);
-    this.#commit({ kind: 'update', key, id, before, after }, 'updateStroke');
+    this.#applyState(key, vid, id, after);
+    this.#commit({ kind: 'update', key, vid, id, before, after }, 'updateStroke');
     return true;
   }
 
   /** 書き順の並べ替え。toIndex は 0..length-1 に丸める。 */
   moveStroke(key: string, id: number, toIndex: number): boolean {
-    const strokes = this.#strokes(key);
+    const { vid, strokes } = this.#active(key);
     const from = strokes.findIndex((s) => s.id === id);
     if (from < 0) return false;
     const to = Math.min(Math.max(Math.trunc(toIndex), 0), strokes.length - 1);
     if (to === from) return false;
-    this.#move(key, id, to);
-    this.#commit({ kind: 'move', key, id, from, to }, 'moveStroke');
+    this.#move(key, vid, id, to);
+    this.#commit({ kind: 'move', key, vid, id, from, to }, 'moveStroke');
     return true;
   }
 
   setStrokeVisible(key: string, id: number, visible: boolean): boolean {
-    const cur = this.#strokes(key).find((s) => s.id === id);
+    const { vid, strokes } = this.#active(key);
+    const cur = strokes.find((s) => s.id === id);
     if (!cur || cur.visible === visible) return false;
-    this.#setVisible(key, id, visible);
-    this.#commit({ kind: 'visible', key, id, before: cur.visible, after: visible }, 'setStrokeVisible');
+    this.#setVisible(key, vid, id, visible);
+    this.#commit({ kind: 'visible', key, vid, id, before: cur.visible, after: visible }, 'setStrokeVisible');
     return true;
   }
 
@@ -173,10 +307,13 @@ export class ProjectStore {
     for (const [key, c] of Object.entries(this.#project.canvases)) {
       canvases[key] = {
         ...c,
-        strokes: c.strokes.map((s) => {
-          count++;
-          return { ...s, cachedOutline: buildStrokeOutline(s.rawPoints, s.options, { final: true, simplify: true }) };
-        }),
+        variants: c.variants.map((v) => ({
+          ...v,
+          strokes: v.strokes.map((s) => {
+            count++;
+            return { ...s, cachedOutline: buildStrokeOutline(s.rawPoints, s.options, { final: true, simplify: true }) };
+          }),
+        })),
       };
     }
     this.#project = { ...this.#project, canvases };
@@ -184,100 +321,127 @@ export class ProjectStore {
     return count;
   }
 
-  undo(): boolean {
-    const a = this.#undo.pop();
-    if (!a) return false;
+  // ---- Undo / Redo (文字 × 採用候補ごとに独立) ----
+
+  undo(key: string): boolean {
+    const c = this.#project.canvases[key];
+    if (!c) return false;
+    const { vid, strokes } = this.#active(key);
+    const h = this.#h(key, vid);
+    let a = h.undo.pop();
+    if (!a) {
+      // フォールバック Undo: 履歴が空でも、保存済みの最後の 1 画を取り消す (Lean 定理22 popLast)
+      const popped = popLast(strokes);
+      if (!popped) return false;
+      a = { kind: 'add', key, vid, index: strokes.length - 1, stroke: popped[1] };
+    }
     this.#apply(a, 'undo');
-    this.#redo.push(a);
+    h.redo.push(a);
     this.#notify('undo');
     return true;
   }
 
-  redo(): boolean {
-    const a = this.#redo.pop();
+  redo(key: string): boolean {
+    const c = this.#project.canvases[key];
+    if (!c) return false;
+    const { vid } = this.#active(key);
+    const h = this.#h(key, vid);
+    const a = h.redo.pop();
     if (!a) return false;
     this.#apply(a, 'redo');
-    this.#undo.push(a);
+    h.undo.push(a);
     this.#notify('redo');
     return true;
   }
 
   // ---- internals ----
 
-  #strokes(key: string): readonly Stroke[] {
-    const c = this.#project.canvases[key];
-    if (!c) throw new RangeError(`Unknown canvas: ${key}`);
-    return c.strokes;
+  #hk(key: string, vid: number): string {
+    return `${key}#${vid}`;
+  }
+  #h(key: string, vid: number): History {
+    const k = this.#hk(key, vid);
+    let h = this.#hist.get(k);
+    if (!h) {
+      h = { undo: [], redo: [] };
+      this.#hist.set(k, h);
+    }
+    return h;
   }
 
-  #setStrokes(key: string, strokes: Stroke[]): void {
-    const c = this.#project.canvases[key]!;
+  #canvas(key: string): Canvas {
+    const c = this.#project.canvases[key];
+    if (!c) throw new RangeError(`Unknown canvas: ${key}`);
+    return c;
+  }
+  #active(key: string): { vid: number; strokes: readonly Stroke[] } {
+    const v = activeVariant(this.#canvas(key));
+    return { vid: v.id, strokes: v.strokes };
+  }
+  #variantStrokes(key: string, vid: number): readonly Stroke[] {
+    return this.#canvas(key).variants.find((v) => v.id === vid)?.strokes ?? [];
+  }
+
+  #setCanvas(key: string, canvas: Canvas): void {
     this.#project = {
       ...this.#project,
       metadata: { ...this.#project.metadata, updatedAt: new Date(this.#now()).toISOString() },
-      canvases: { ...this.#project.canvases, [key]: { ...c, strokes } },
+      canvases: { ...this.#project.canvases, [key]: canvas },
     };
   }
+  #setStrokes(key: string, vid: number, strokes: Stroke[]): void {
+    const c = this.#canvas(key);
+    this.#setCanvas(key, { ...c, variants: c.variants.map((v) => (v.id === vid ? { ...v, strokes } : v)) });
+  }
 
-  #applyState(key: string, id: number, state: RebuildState): void {
-    const strokes = this.#strokes(key);
-    const next = updateOptionsById(strokes, id, state.options).map((s) =>
+  #applyState(key: string, vid: number, id: number, state: RebuildState): void {
+    const next = updateOptionsById(this.#variantStrokes(key, vid), id, state.options).map((s) =>
       s.id === id ? { ...s, preset: state.preset, cachedOutline: state.cachedOutline } : s,
     );
-    this.#setStrokes(key, next);
+    this.#setStrokes(key, vid, next);
   }
-
-  #setVisible(key: string, id: number, visible: boolean): void {
-    this.#setStrokes(
-      key,
-      this.#strokes(key).map((s) => (s.id === id ? { ...s, visible } : s)),
-    );
+  #setVisible(key: string, vid: number, id: number, visible: boolean): void {
+    this.#setStrokes(key, vid, this.#variantStrokes(key, vid).map((s) => (s.id === id ? { ...s, visible } : s)));
   }
-
-  #move(key: string, id: number, toIndex: number): void {
-    const strokes = this.#strokes(key);
-    const from = strokes.findIndex((s) => s.id === id);
-    const removed = removeAt(from, strokes);
-    if (!removed) return;
-    this.#setStrokes(key, insertAt(toIndex, removed[0], removed[1]));
+  #move(key: string, vid: number, id: number, toIndex: number): void {
+    const strokes = this.#variantStrokes(key, vid);
+    const removed = removeAt(strokes.findIndex((s) => s.id === id), strokes);
+    if (removed) this.#setStrokes(key, vid, insertAt(toIndex, removed[0], removed[1]));
   }
-
-  #remove(key: string, id: number): void {
-    const strokes = this.#strokes(key);
-    const removed = removeAt(
-      strokes.findIndex((s) => s.id === id),
-      strokes,
-    );
-    if (removed) this.#setStrokes(key, removed[1]);
+  #remove(key: string, vid: number, id: number): void {
+    const strokes = this.#variantStrokes(key, vid);
+    const removed = removeAt(strokes.findIndex((s) => s.id === id), strokes);
+    if (removed) this.#setStrokes(key, vid, removed[1]);
   }
 
   #apply(a: Action, dir: 'undo' | 'redo'): void {
     switch (a.kind) {
       case 'add':
-        if (dir === 'undo') this.#remove(a.key, a.stroke.id);
-        else this.#setStrokes(a.key, insertAt(a.index, a.stroke, this.#strokes(a.key)));
+        if (dir === 'undo') this.#remove(a.key, a.vid, a.stroke.id);
+        else this.#setStrokes(a.key, a.vid, insertAt(a.index, a.stroke, this.#variantStrokes(a.key, a.vid)));
         break;
       case 'delete':
         // Undo は元の書き順位置へ挿入して完全復元する (Lean 定理8)
-        if (dir === 'undo') this.#setStrokes(a.key, insertAt(a.index, a.stroke, this.#strokes(a.key)));
-        else this.#remove(a.key, a.stroke.id);
+        if (dir === 'undo') this.#setStrokes(a.key, a.vid, insertAt(a.index, a.stroke, this.#variantStrokes(a.key, a.vid)));
+        else this.#remove(a.key, a.vid, a.stroke.id);
         break;
       case 'update':
-        this.#applyState(a.key, a.id, dir === 'undo' ? a.before : a.after);
+        this.#applyState(a.key, a.vid, a.id, dir === 'undo' ? a.before : a.after);
         break;
       case 'move':
-        this.#move(a.key, a.id, dir === 'undo' ? a.from : a.to);
+        this.#move(a.key, a.vid, a.id, dir === 'undo' ? a.from : a.to);
         break;
       case 'visible':
-        this.#setVisible(a.key, a.id, dir === 'undo' ? a.before : a.after);
+        this.#setVisible(a.key, a.vid, a.id, dir === 'undo' ? a.before : a.after);
         break;
     }
   }
 
   #commit(a: Action, reason: string): void {
-    this.#undo.push(a);
-    if (this.#undo.length > this.#maxHistory) this.#undo.shift();
-    this.#redo = [];
+    const h = this.#h(a.key, a.vid);
+    h.undo.push(a);
+    if (h.undo.length > this.#maxHistory) h.undo.shift();
+    h.redo = [];
     this.#notify(reason);
   }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FORMAT_VERSION, createProject, validateProject, type Project } from './schema';
+import { FORMAT_VERSION, createProject, validateProject, type Project, activeStrokes } from './schema';
 import { ProjectStore } from './store';
 import { rng, strokeInput } from './testUtil';
 
@@ -24,7 +24,9 @@ describe('schema', () => {
   it('createProject は有効で、.notdef (unicode: null) を持つ', () => {
     const p = createProject();
     expect(p.formatVersion).toBe(FORMAT_VERSION);
-    expect(p.canvases['.notdef']).toMatchObject({ unicode: null, strokes: [] });
+    expect(p.canvases['.notdef']).toMatchObject({ unicode: null, deletedAt: null, activeVariantId: 1 });
+    expect(p.canvases['.notdef']!.variants).toEqual([{ id: 1, name: '案1', deletedAt: null, strokes: [] }]);
+    expect(p.nextVariantId).toBe(2);
     expect(validateProject(clone(p)).ok).toBe(true);
   });
 
@@ -60,7 +62,7 @@ describe('schema', () => {
 
   it('ストローク ID がプロジェクト内で重複していたら拒否する (キャンバスをまたいでも)', () => {
     const p = clone(sampleProject());
-    p.canvases['U+3042']!.strokes[0]!.id = p.canvases['U+20BB7']!.strokes[0]!.id;
+    activeStrokes(p.canvases['U+3042']!)[0]!.id = activeStrokes(p.canvases['U+20BB7']!)[0]!.id;
     expect(errorsOf(p).join('\n')).toMatch(/duplicate stroke id/);
   });
 
@@ -80,39 +82,39 @@ describe('schema', () => {
 
   it('壊れた・閉じていない cachedOutline は捨てる (rawPoints から再構築できる)', () => {
     const p = clone(sampleProject());
-    const s = p.canvases['U+20BB7']!.strokes[0]!;
+    const s = activeStrokes(p.canvases['U+20BB7']!)[0]!;
     s.cachedOutline = s.cachedOutline!.slice(0, -1); // Z を落とす
     const r = validateProject(p);
     expect(r.ok).toBe(true);
     if (r.ok) {
-      expect(r.value.canvases['U+20BB7']!.strokes[0]!.cachedOutline).toBeUndefined();
+      expect(activeStrokes(r.value.canvases['U+20BB7']!)[0]!.cachedOutline).toBeUndefined();
       expect(r.warnings.join('\n')).toMatch(/cachedOutline/);
     }
   });
 
   it('rawPoints / options の誤りは具体的なパスつきで報告する', () => {
     const badPoint = clone(sampleProject());
-    (badPoint.canvases['U+3042']!.strokes[0]!.rawPoints[2] as unknown as { x: unknown }).x = 'nope';
+    (activeStrokes(badPoint.canvases['U+3042']!)[0]!.rawPoints[2] as unknown as { x: unknown }).x = 'nope';
     expect(errorsOf(badPoint).join('\n')).toMatch(/strokes\[0\]\.rawPoints\[2\]/);
 
     const badModel = clone(sampleProject());
-    (badModel.canvases['U+3042']!.strokes[0]!.options as unknown as { model: string }).model = 'Nope';
+    (activeStrokes(badModel.canvases['U+3042']!)[0]!.options as unknown as { model: string }).model = 'Nope';
     expect(errorsOf(badModel).join('\n')).toMatch(/options\.model/);
 
     const noWidth = clone(sampleProject());
-    delete (noWidth.canvases['U+3042']!.strokes[0]!.options as unknown as { baseWidth?: number }).baseWidth;
+    delete (activeStrokes(noWidth.canvases['U+3042']!)[0]!.options as unknown as { baseWidth?: number }).baseWidth;
     expect(errorsOf(noWidth).join('\n')).toMatch(/baseWidth/);
   });
 
   it('options: mode はモデルに整合させ、dynamics の欠落・範囲外は既定値/クランプで補う', () => {
     const p = clone(sampleProject());
-    const o = p.canvases['U+3042']!.strokes[0]!.options as unknown as Record<string, unknown>;
+    const o = activeStrokes(p.canvases['U+3042']!)[0]!.options as unknown as Record<string, unknown>;
     o.mode = 'uniform'; // Meteor なのに食い違い
     o.dynamics = { speedRef: -5, gainMult: 'x' };
     const r = validateProject(p);
     expect(r.ok).toBe(true);
     if (r.ok) {
-      const fixed = r.value.canvases['U+3042']!.strokes[0]!.options;
+      const fixed = activeStrokes(r.value.canvases['U+3042']!)[0]!.options;
       expect(fixed.mode).toBe('pen');
       expect(fixed.dynamics.speedRef).toBe(200);
       expect(fixed.dynamics.gainMult).toBe(1.8);
