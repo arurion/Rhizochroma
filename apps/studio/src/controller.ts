@@ -13,6 +13,13 @@ import { buildFontBuffer, canvasToSvg } from '@rhizochroma/exporter';
 import {
   Autosaver,
   NOTDEF_KEY,
+  addProject,
+  createWorkspace,
+  deleteProject as deleteProjectFromIndex,
+  duplicateProject as duplicateProjectInIndex,
+  renameProject as renameProjectInIndex,
+  setActiveProject,
+  touchProject,
   ProjectStore,
   activeStrokes,
   activeVariant,
@@ -39,6 +46,9 @@ import {
   type KeyValueStorage,
   type PenPreset,
   type Project,
+  type ProjectMeta,
+  type WorkspaceBackend,
+  type WorkspaceIndex,
   type SavePresetResult,
   type Stroke,
   type Variant,
@@ -69,7 +79,8 @@ export interface ControllerDeps {
   store?: ProjectStore;
   presetStorage: KeyValueStorage;
   prefsStorage: KeyValueStorage;
-  backend?: AutosaveBackend;
+  /** マルチプロジェクトの保存先 (IndexedDB)。省略すると保存しない (テスト・非対応環境) */
+  workspace?: WorkspaceBackend;
   autosaveMs?: number;
   setTimer?: (fn: () => void, ms: number) => unknown;
   clearTimer?: (h: unknown) => void;
@@ -94,6 +105,7 @@ export class StudioController {
   #saveState: SaveState = 'idle';
   #savedAt: number | null = null;
   #autosaver: Autosaver | null = null;
+  #ws: WorkspaceIndex | null = null;
   readonly #listeners = new Set<Listener>();
   readonly #deps: ControllerDeps;
   readonly #now: () => number;
@@ -105,17 +117,22 @@ export class StudioController {
     this.#library = loadPresetLibrary(deps.presetStorage);
     this.#pen = penFromPreset(this.#library[0]!);
     this.#prefs = loadPrefs(deps.prefsStorage);
-    if (deps.backend) {
-      const backend = deps.backend;
+    if (deps.workspace) {
+      this.#ws = createWorkspace(this.#now());
+      const wb = deps.workspace;
+      // 保存先は「いま開いているプロジェクト」。getText と save は同じ tick で呼ばれるので、取り違えない。
       const tracked: AutosaveBackend = {
-        load: () => backend.load(),
+        load: () => wb.loadProject(this.#ws!.activeId),
         save: async (text) => {
+          const id = this.#ws!.activeId;
           this.#saveState = 'saving';
           this.#emit('save');
           try {
-            await backend.save(text);
-            this.#saveState = 'saved';
+            await wb.saveProject(id, text);
             this.#savedAt = this.#now();
+            this.#ws = touchProject(this.#ws!, id, this.#savedAt);
+            await wb.saveIndex(this.#ws);
+            this.#saveState = 'saved';
           } catch (e) {
             this.#saveState = 'error';
             throw e;
@@ -181,6 +198,18 @@ export class StudioController {
   }
   get selectedStrokeId(): number | null {
     return this.#selected;
+  }
+  get hasWorkspace(): boolean {
+    return this.#ws !== null;
+  }
+  get projects(): readonly ProjectMeta[] {
+    return this.#ws?.projects ?? [];
+  }
+  get activeProjectId(): number | null {
+    return this.#ws?.activeId ?? null;
+  }
+  get activeProject(): ProjectMeta | null {
+    return this.#ws?.projects.find((p) => p.id === this.#ws!.activeId) ?? null;
   }
   get saveState(): SaveState {
     return this.#saveState;
@@ -479,7 +508,7 @@ export class StudioController {
     if (!r.ok) return false;
     const merged = mergeImportedPresets(this.#library, r.value.penPresets ?? []);
     this.#library = merged.library;
-    this.#replaceStore(new ProjectStore(r.value, { now: this.#now }));
+    this.#replaceStore(new ProjectStore(r.value, { now: this.#now }), false);
     this.#saveState = 'saved';
     return true;
   }
@@ -493,12 +522,178 @@ export class StudioController {
     return customPresets(this.#library).length > 0;
   }
 
+  // ---- アプリ内マルチプロジェクト (ファイルを経由しない) ----
+
+  /**
+   * 起動時の初期化。索引を読み、無ければ初回起動として作る (単一プロジェクト時代の自動保存があれば、
+   * それを最初のプロジェクトへ移行する)。アクティブなプロジェクトの内容を復元する。
+   */
+  async init(): Promise<void> {
+    const wb = this.#deps.workspace;
+    if (!wb) return;
+    let ws: WorkspaceIndex | null = null;
+    try {
+      ws = await wb.loadIndex();
+    } catch {
+      ws = null;
+    }
+    if (!ws) {
+      ws = createWorkspace(this.#now());
+      try {
+        const legacy = await wb.loadLegacyAutosave();
+        if (legacy) await wb.saveProject(ws.activeId, legacy);
+        await wb.saveIndex(ws);
+      } catch {
+        /* 保存できなくても、メモリ上の新しいプロジェクトで続ける */
+      }
+    }
+    this.#ws = ws;
+    let text: string | null = null;
+    try {
+      text = await wb.loadProject(ws.activeId);
+    } catch {
+      text = null;
+    }
+    await this.#open(ws.activeId, text);
+  }
+
+  /** 指定プロジェクトの本文 (JSON) を、アクティブとして開く。壊れて読めなければ空のプロジェクトにする。 */
+  async #open(id: number, text: string | null): Promise<void> {
+    const meta = this.#ws!.projects.find((p) => p.id === id)!;
+    const parsed = text ? parseProject(text) : null;
+    const base = parsed && parsed.ok ? parsed.value : createProject({ title: meta.name, now: new Date(this.#now()).toISOString() });
+    const merged = mergeImportedPresets(this.#library, base.penPresets ?? []);
+    this.#library = merged.library;
+    savePresetLibrary(this.#deps.presetStorage, this.#library);
+    // 索引の名前を正とする (名前変更はフォントのファミリー名にも反映される)
+    const project: Project = { ...base, metadata: { ...base.metadata, title: meta.name } };
+    const ok = parsed !== null && parsed.ok;
+    this.#replaceStore(new ProjectStore(project, { now: this.#now }), !ok);
+    if (ok) this.#saveState = 'saved';
+  }
+
+  async #persistIndex(): Promise<void> {
+    try {
+      await this.#deps.workspace!.saveIndex(this.#ws!);
+    } catch {
+      this.#saveState = 'error';
+    }
+    this.#emit('workspace');
+  }
+
+  /** 新しい空のプロジェクトを作って開く。 */
+  async createProject(name = ''): Promise<ProjectMeta | null> {
+    const wb = this.#deps.workspace;
+    if (!wb || !this.#ws) return null;
+    await this.flush();
+    const { ws, meta } = addProject(this.#ws, name, this.#now());
+    this.#ws = ws;
+    await wb.saveProject(meta.id, serializeProject(createProject({ title: meta.name, now: new Date(this.#now()).toISOString() })));
+    return (await this.switchProject(meta.id, true)) ? meta : null;
+  }
+
+  /** 別のプロジェクトへ切り替える。切り替える前に、いまのプロジェクトを確実に保存する。 */
+  async switchProject(id: number, force = false): Promise<boolean> {
+    const wb = this.#deps.workspace;
+    if (!wb || !this.#ws) return false;
+    if (!force && id === this.#ws.activeId) return false;
+    const next = setActiveProject(this.#ws, id);
+    if (!next) return false;
+    await this.flush();
+    let text: string | null = null;
+    try {
+      text = await wb.loadProject(id);
+    } catch {
+      text = null;
+    }
+    this.#ws = next;
+    await this.#open(id, text);
+    await this.#persistIndex();
+    return true;
+  }
+
+  async renameProject(id: number, name: string): Promise<boolean> {
+    if (!this.#ws) return false;
+    const next = renameProjectInIndex(this.#ws, id, name);
+    if (!next) return false;
+    this.#ws = next;
+    if (id === next.activeId) this.#store.setTitle(next.projects.find((p) => p.id === id)!.name);
+    await this.#persistIndex();
+    return true;
+  }
+
+  /** プロジェクトを複製する (開いているものは、保存前の最新の状態を複製)。複製は開かない。 */
+  async duplicateProject(id: number): Promise<ProjectMeta | null> {
+    const wb = this.#deps.workspace;
+    if (!wb || !this.#ws) return null;
+    await this.flush();
+    const r = duplicateProjectInIndex(this.#ws, id, this.#now());
+    if (!r) return null;
+    const srcText = id === this.#ws.activeId ? this.projectJson() : await wb.loadProject(id);
+    const parsed = srcText ? parseProject(srcText) : null;
+    const base = parsed && parsed.ok ? parsed.value : createProject({ title: r.meta.name });
+    await wb.saveProject(r.meta.id, serializeProject({ ...base, metadata: { ...base.metadata, title: r.meta.name } }));
+    this.#ws = r.ws;
+    await this.#persistIndex();
+    return r.meta;
+  }
+
+  /**
+   * プロジェクトを削除する。開いているものや最後の 1 件を消しても、代わりのプロジェクトへ切り替えて、
+   * 常に有効なプロジェクトが開いている状態を保つ (Lean 定理24)。
+   */
+  async deleteProject(id: number): Promise<boolean> {
+    const wb = this.#deps.workspace;
+    if (!wb || !this.#ws) return false;
+    await this.flush();
+    const wasActive = id === this.#ws.activeId;
+    const r = deleteProjectFromIndex(this.#ws, id, this.#now());
+    if (!r.removed) return false;
+    try {
+      await wb.deleteProject(id);
+      if (r.fallback) {
+        await wb.saveProject(r.fallback.id, serializeProject(createProject({ title: r.fallback.name, now: new Date(this.#now()).toISOString() })));
+      }
+    } catch {
+      /* 本文の削除に失敗しても、索引から外れていれば、画面上は有効な状態を保てる */
+    }
+    this.#ws = r.ws;
+    if (wasActive) {
+      let text: string | null = null;
+      try {
+        text = await wb.loadProject(r.ws.activeId);
+      } catch {
+        text = null;
+      }
+      await this.#open(r.ws.activeId, text);
+    }
+    await this.#persistIndex();
+    return true;
+  }
+
+  /** プロジェクトファイル (JSON) を、**新しいプロジェクトとして**取り込んで開く (いまのプロジェクトは置き換えない)。 */
+  async importAsNewProject(text: string): Promise<{ ok: true; warnings: string[]; meta: ProjectMeta } | { ok: false; errors: string[] }> {
+    const wb = this.#deps.workspace;
+    const r = parseProject(text);
+    if (!r.ok) return r;
+    if (!wb || !this.#ws) {
+      const legacy = this.importProject(text);
+      return legacy.ok ? { ok: true, warnings: legacy.warnings, meta: { id: 0, name: r.value.metadata.title, createdAt: 0, updatedAt: 0 } } : legacy;
+    }
+    await this.flush();
+    const { ws, meta } = addProject(this.#ws, r.value.metadata.title, this.#now());
+    this.#ws = ws;
+    await wb.saveProject(meta.id, serializeProject({ ...r.value, metadata: { ...r.value.metadata, title: meta.name } }));
+    await this.switchProject(meta.id, true);
+    return { ok: true, warnings: r.warnings, meta };
+  }
+
   // ---- 内部 ----
   #firstKey(): string {
     const live = Object.entries(this.#store.project.canvases).filter(([, c]) => c.deletedAt === null);
     return live.find(([k]) => k !== NOTDEF_KEY)?.[0] ?? NOTDEF_KEY;
   }
-  #replaceStore(store: ProjectStore): void {
+  #replaceStore(store: ProjectStore, save = true): void {
     this.#unsubStore();
     this.#store = store;
     this.#attachStore();
@@ -506,7 +701,7 @@ export class StudioController {
     this.#hover = null;
     this.#selected = null;
     this.#emit('project');
-    this.#scheduleSave();
+    if (save) this.#scheduleSave();
   }
   #attachStore(): void {
     this.#unsubStore = this.#store.subscribe((_p, reason) => {

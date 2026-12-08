@@ -1,3 +1,4 @@
+import { DEFAULT_DB_NAME, STORE_KV, idbGet, idbPut } from './idb';
 import { customPresets, toStoredPreset, type PenPresetLibrary } from './presets';
 import { validateProject, type Project, type ValidationResult } from './schema';
 
@@ -120,47 +121,15 @@ export class Autosaver {
   }
 }
 
-/** ブラウザ用 IndexedDB バックエンド (薄い層。Node のテストでは使わない)。 */
-export function createIndexedDbBackend(dbName = 'rhizochroma', recordKey = 'autosave'): AutosaveBackend {
-  const STORE = 'kv';
-  const open = (): Promise<IDBDatabase> =>
-    new Promise((resolve, reject) => {
-      const idb = globalThis.indexedDB as IDBFactory | undefined;
-      if (!idb) {
-        reject(new Error('IndexedDB is not available'));
-        return;
-      }
-      const req = idb.open(dbName, 1);
-      req.onupgradeneeded = () => req.result.createObjectStore(STORE);
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
-    });
+/** ブラウザ用 IndexedDB バックエンド (単一プロジェクト。マルチプロジェクトは workspaceStorage.ts)。 */
+export function createIndexedDbBackend(dbName = DEFAULT_DB_NAME, recordKey = 'autosave'): AutosaveBackend {
   return {
     async load() {
-      const db = await open();
-      try {
-        return await new Promise<string | null>((resolve, reject) => {
-          const r = db.transaction(STORE, 'readonly').objectStore(STORE).get(recordKey);
-          r.onsuccess = () => resolve(typeof r.result === 'string' ? r.result : null);
-          r.onerror = () => reject(r.error);
-        });
-      } finally {
-        db.close();
-      }
+      const v = await idbGet<unknown>(dbName, STORE_KV, recordKey);
+      return typeof v === 'string' ? v : null;
     },
     async save(text) {
-      const db = await open();
-      try {
-        await new Promise<void>((resolve, reject) => {
-          const tx = db.transaction(STORE, 'readwrite');
-          tx.objectStore(STORE).put(text, recordKey);
-          tx.oncomplete = () => resolve();
-          tx.onerror = () => reject(tx.error);
-          tx.onabort = () => reject(tx.error);
-        });
-      } finally {
-        db.close();
-      }
+      await idbPut(dbName, STORE_KV, recordKey, text);
     },
   };
 }

@@ -92,6 +92,15 @@ export class ProjectStore {
     return c ? (this.#hist.get(this.#hk(key, activeVariant(c).id))?.redo.length ?? 0) > 0 : false;
   }
 
+  /** プロジェクト名 (metadata.title)。フォントのファミリー名にも使われる。履歴には載せない。 */
+  setTitle(title: string): boolean {
+    const t = title.trim();
+    if (t === '' || t === this.#project.metadata.title) return false;
+    this.#project = { ...this.#project, metadata: { ...this.#project.metadata, title: t, updatedAt: new Date(this.#now()).toISOString() } };
+    this.#notify('setTitle');
+    return true;
+  }
+
   // ---- 文字 ----
 
   /** 文字 (Unicode スカラ値) のキャンバスを用意してキーを返す。ゴミ箱にあれば復元する。履歴には載せない。 */

@@ -6,3 +6,6 @@ export * from './schema';
 export * from './store';
 export * from './serializer';
 export * from './trash';
+export * from './idb';
+export * from './workspace';
+export * from './workspaceStorage';

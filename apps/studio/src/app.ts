@@ -3,6 +3,7 @@ import type { StudioController } from './controller';
 import { h } from './dom';
 import { icon } from './icons';
 import { createLeftPane, createRightPane } from './panels';
+import { createProjects } from './projects';
 import { createSettings } from './settings';
 import { iconButton } from './widgets';
 
@@ -33,6 +34,7 @@ export function mountApp(root: HTMLElement, ctrl: StudioController): MountedApp 
     toast,
     confirm: (m: string) => window.confirm(m),
     openSettings: () => settings.open(),
+    openProjects: () => projects.open(),
     toggleAnimation: () => {
       if (view.playing) view.stopAnimation();
       else if (!view.startAnimation()) toast('再生する画がありません');
@@ -45,6 +47,7 @@ export function mountApp(root: HTMLElement, ctrl: StudioController): MountedApp 
   const left = createLeftPane(ctrl, helpers);
   const right = createRightPane(ctrl, helpers);
   const settings = createSettings(ctrl, { toast, confirm: (m) => window.confirm(m) });
+  const projects = createProjects(ctrl, { toast, confirm: (m) => window.confirm(m) });
   view.onPlayingChange = (on) => right.setPlaying(on);
 
   // ---- ヘッダー ----
@@ -61,7 +64,7 @@ export function mountApp(root: HTMLElement, ctrl: StudioController): MountedApp 
   const scrim = h('div', { class: 'scrim drawer-scrim', hidden: true });
   scrim.addEventListener('click', () => setDrawer(null));
   const workspace = h('main', { class: 'workspace' }, left.el, view.el, right.el);
-  const app = h('div', { class: 'app' }, header, workspace, scrim, settings.el, toastEl);
+  const app = h('div', { class: 'app' }, header, workspace, scrim, settings.el, projects.el, toastEl);
   root.replaceChildren(app);
 
   function setDrawer(next: 'left' | 'right' | null): void {
@@ -96,6 +99,7 @@ export function mountApp(root: HTMLElement, ctrl: StudioController): MountedApp 
     left.update(reason);
     right.update(reason);
     settings.update(reason);
+    projects.update(reason);
     if (reason === 'prefs' || reason === 'project') {
       syncLayout();
       if (reason === 'prefs') view.layout();
@@ -116,7 +120,8 @@ export function mountApp(root: HTMLElement, ctrl: StudioController): MountedApp 
       e.preventDefault();
       ctrl.redo();
     } else if (e.key === 'Escape') {
-      if (settings.isOpen) settings.close();
+      if (projects.isOpen) projects.close();
+      else if (settings.isOpen) settings.close();
       else if (view.playing) view.stopAnimation();
       else if (drawer) setDrawer(null);
     }

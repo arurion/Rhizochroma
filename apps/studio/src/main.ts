@@ -1,4 +1,4 @@
-import { MemoryStorage, createIndexedDbBackend, type AutosaveBackend, type KeyValueStorage } from '@rhizochroma/format';
+import { MemoryStorage, createIndexedDbWorkspaceBackend, type KeyValueStorage } from '@rhizochroma/format';
 import { mountApp } from './app';
 import { StudioController } from './controller';
 import './styles.css';
@@ -17,17 +17,10 @@ function pickStorage(): KeyValueStorage {
 
 async function boot(): Promise<void> {
   const storage = pickStorage();
-  let backend: AutosaveBackend | undefined;
-  if (typeof indexedDB !== 'undefined') backend = createIndexedDbBackend('rhizochroma', 'autosave');
-  const ctrl = new StudioController({ presetStorage: storage, prefsStorage: storage, ...(backend ? { backend } : {}) });
-  if (backend) {
-    try {
-      const saved = await backend.load();
-      if (saved) ctrl.restore(saved);
-    } catch {
-      /* 復元に失敗しても、新しいプロジェクトで起動する */
-    }
-  }
+  const workspace = typeof indexedDB !== 'undefined' ? createIndexedDbWorkspaceBackend() : undefined;
+  const ctrl = new StudioController({ presetStorage: storage, prefsStorage: storage, ...(workspace ? { workspace } : {}) });
+  // 複数プロジェクトの索引を読み、アクティブなプロジェクトを復元する (旧版の自動保存があれば最初のプロジェクトへ移行)
+  await ctrl.init();
   mountApp(document.getElementById('app')!, ctrl);
 }
 
