@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { PathCommand } from '@rhizochroma/core';
 import { canvasToSvg, formatNumber, pathToSvgD, safeColor, strokeOutline } from './svg';
-import { projectWith } from './testUtil';
+import { activeStrokes } from '@rhizochroma/format';
+import { ProjectStore, createProject } from '@rhizochroma/format';
+import { horizontalStroke, mapActiveStrokes, projectWith } from './testUtil';
 
 describe('svg', () => {
   it('formatNumber: 丸め・末尾ゼロ除去・-0 の正規化', () => {
@@ -33,7 +35,7 @@ describe('svg', () => {
     expect(svg.match(/<path /g)).toHaveLength(1);
     expect(svg).toMatch(/d="M[^"]+Z"/);
 
-    const hidden = { ...canvas, strokes: canvas.strokes.map((s) => ({ ...s, visible: false })) };
+    const hidden = mapActiveStrokes(canvas, (s) => ({ ...s, visible: false }));
     expect(canvasToSvg(hidden).match(/<path /g)).toBeNull();
     expect(canvasToSvg(hidden, { includeHidden: true }).match(/<path /g)).toHaveLength(1);
   });
@@ -44,17 +46,28 @@ describe('svg', () => {
     expect(safeColor('"><script>alert(1)</script>')).toBe('#000000');
     expect(safeColor('url(javascript:x)')).toBe('#000000');
     const canvas = projectWith([0x41]).canvases['U+0041']!;
-    const evil = { ...canvas, strokes: canvas.strokes.map((s) => ({ ...s, color: '"><script>' })) };
+    const evil = mapActiveStrokes(canvas, (s) => ({ ...s, color: '"><script>' }));
     expect(canvasToSvg(evil)).not.toContain('<script>');
     expect(canvasToSvg(canvas, { color: '#ff0000' })).toContain('fill="#ff0000"');
   });
 
   it('cachedOutline が無くても rawPoints から確定輪郭を再構築して出力できる', () => {
     const canvas = projectWith([0x41]).canvases['U+0041']!;
-    const stripped = { ...canvas.strokes[0]!, cachedOutline: undefined };
+    const stripped = { ...activeStrokes(canvas)[0]!, cachedOutline: undefined };
     const out = strokeOutline(stripped);
     expect(out[0]!.type).toBe('M');
     expect(out[out.length - 1]!.type).toBe('Z');
-    expect(out).toEqual(canvas.strokes[0]!.cachedOutline);
+    expect(out).toEqual(activeStrokes(canvas)[0]!.cachedOutline);
+  });
+
+  it('SVG に出るのは採用中の案だけ', () => {
+    const store = new ProjectStore(createProject({ now: '2026-12-05T00:00:00Z' }), { now: () => 1 });
+    const key = store.ensureGlyph(0x41);
+    store.addStroke(key, horizontalStroke(250));
+    store.createVariant(key, { duplicateFrom: store.getCanvas(key)!.activeVariantId });
+    store.addStroke(key, horizontalStroke(650)); // 複製した案は 2 画
+    expect(canvasToSvg(store.getCanvas(key)!).match(/<path /g)).toHaveLength(2);
+    store.setActiveVariant(key, store.getCanvas(key)!.variants[0]!.id);
+    expect(canvasToSvg(store.getCanvas(key)!).match(/<path /g)).toHaveLength(1);
   });
 });

@@ -125,9 +125,9 @@ describe('StudioController: ストローク', () => {
     expect(s2.preset).toBe('Velvet');
     expect(c.selectedStrokeId).toBe(s2.id);
     c.deleteStroke(s1.id);
-    expect(c.currentCanvas.strokes.map((s) => s.id)).toEqual([s2.id]);
+    expect(c.currentStrokes.map((s) => s.id)).toEqual([s2.id]);
     c.undo();
-    expect(c.currentCanvas.strokes.map((s) => s.id)).toEqual([s1.id, s2.id]);
+    expect(c.currentStrokes.map((s) => s.id)).toEqual([s1.id, s2.id]);
     c.undo();
     expect(c.selectedStrokeId).toBeNull(); // 消えたストロークの選択は外れる
     expect(c.commitStroke([], 360)).toBeNull();
@@ -140,11 +140,11 @@ describe('StudioController: ストローク', () => {
     c.selectPreset(c.library.find((p) => p.name === 'Cobalt')!.id);
     c.setBaseWidth(30);
     expect(c.applyPenToStroke(s.id)).toBe(true);
-    const after = c.currentCanvas.strokes[0]!;
+    const after = c.currentStrokes[0]!;
     expect(after.options).toMatchObject({ model: 'Cobalt', baseWidth: 30, canvasPx: 360 });
     expect(after.preset).toBe('Cobalt');
     c.undo();
-    expect(c.currentCanvas.strokes[0]!.options.model).toBe('Velvet');
+    expect(c.currentStrokes[0]!.options.model).toBe('Velvet');
     expect(c.applyPenToStroke(9999)).toBe(false);
   });
 
@@ -153,9 +153,9 @@ describe('StudioController: ストローク', () => {
     c.addGlyphs('あ');
     const ids = [1, 2, 3].map((i) => c.commitStroke(raw(8, 100 * i), 360)!.id);
     expect(c.toggleVisible(ids[0]!)).toBe(true);
-    expect(c.currentCanvas.strokes[0]!.visible).toBe(false);
+    expect(c.currentStrokes[0]!.visible).toBe(false);
     expect(c.moveStroke(ids[0]!, 1)).toBe(true);
-    expect(c.currentCanvas.strokes.map((s) => s.id)).toEqual([ids[1], ids[0], ids[2]]);
+    expect(c.currentStrokes.map((s) => s.id)).toEqual([ids[1], ids[0], ids[2]]);
     expect(c.moveStroke(ids[2]!, 1)).toBe(false); // すでに末尾
     c.setHoverStroke(ids[1]!);
     expect(c.hoverStrokeId).toBe(ids[1]);
@@ -205,11 +205,12 @@ describe('StudioController: 設定・書き出し・読み込み', () => {
     const r = b.c.importProject(json);
     expect(r).toMatchObject({ ok: true, addedPresets: 1 });
     expect(b.c.currentKey).toBe('U+20BB7');
-    expect(b.c.currentCanvas.strokes).toHaveLength(1);
-    expect(b.c.store.canUndo).toBe(false);
+    expect(b.c.currentStrokes).toHaveLength(1);
+    expect(b.c.canRedo).toBe(false); // 履歴は空。ただし保存済みの画があるので、フォールバック Undo はできる
+    expect(b.c.canUndo).toBe(true);
     expect(b.c.library.some((p) => p.name === '持ち運び')).toBe(true);
     expect(b.c.importProject('{oops')).toMatchObject({ ok: false });
-    expect(b.c.currentCanvas.strokes).toHaveLength(1); // 失敗しても現状は壊れない
+    expect(b.c.currentStrokes).toHaveLength(1); // 失敗しても現状は壊れない
   });
 
   it('newProject: 空のプロジェクトに戻る', () => {
@@ -243,7 +244,7 @@ describe('StudioController: 自動保存', () => {
     const { c: c2 } = make();
     expect(c2.restore(backend.text!)).toBe(true);
     expect(c2.currentKey).toBe('U+3042');
-    expect(c2.currentCanvas.strokes).toHaveLength(1);
+    expect(c2.currentStrokes).toHaveLength(1);
     expect(c2.restore('garbage')).toBe(false);
   });
 
@@ -263,5 +264,117 @@ describe('StudioController: 自動保存', () => {
     c.commitStroke(raw(), 360);
     await c.flush();
     expect(backend.saves).toBe(1);
+  });
+});
+
+describe('StudioController: 採用候補・ゴミ箱・独立 Undo', () => {
+  it('文字をゴミ箱へ → 一覧から消え、ゴミ箱に出る。表示中なら有効な文字へ切り替わり、復元で戻る。.notdef は不可', () => {
+    const { c } = make();
+    c.addGlyphs('あい');
+    c.selectGlyph('U+3042');
+    c.commitStroke(raw(), 360);
+    expect(c.trashGlyph('U+3042')).toBe(true);
+    expect(c.glyphEntries().map((g) => g.key)).toEqual(['.notdef', 'U+3044']);
+    expect(c.trashedGlyphs().map((g) => g.key)).toEqual(['U+3042']);
+    expect(c.currentKey).toBe('U+3044'); // 表示中の文字が消えたので、有効な文字へ
+    expect(c.selectGlyph('U+3042')).toBe(false); // ゴミ箱の文字は選べない
+    expect(c.trashGlyph('.notdef')).toBe(false);
+    expect(c.restoreGlyph('U+3042')).toBe(true);
+    c.selectGlyph('U+3042');
+    expect(c.currentStrokes).toHaveLength(1); // 内容は消えていない
+  });
+
+  it('完全削除: 表示中の文字でも壊れず有効な文字へ切り替わる。.notdef は消せない', () => {
+    const { c } = make();
+    c.addGlyphs('あ');
+    c.commitStroke(raw(), 360);
+    const seen: string[] = [];
+    c.subscribe(() => seen.push(c.currentKey)); // 通知の時点で currentCanvas が存在すること
+    expect(c.purgeGlyph('U+3042')).toBe(true);
+    expect(c.currentKey).toBe('.notdef');
+    expect(seen.every((k) => c.project.canvases[k] !== undefined)).toBe(true);
+    expect(c.purgeGlyph('.notdef')).toBe(false);
+  });
+
+  it('ゴミ箱にある文字を追加し直すと、内容ごと復元される (restored に入る)', () => {
+    const { c } = make();
+    c.addGlyphs('あ');
+    c.commitStroke(raw(), 360);
+    c.trashGlyph('U+3042');
+    const r = c.addGlyphs('あ');
+    expect(r).toMatchObject({ added: [], restored: [0x3042], existing: [] });
+    expect(c.currentKey).toBe('U+3042');
+    expect(c.currentStrokes).toHaveLength(1);
+  });
+
+  it('案: 新規は採用され、そこに描かれる。複製・切替・ゴミ箱・復元 (採用中の案は上書きしない)', () => {
+    const { c } = make();
+    c.addGlyphs('あ');
+    c.commitStroke(raw(), 360);
+    const first = c.currentVariant.id;
+    const dup = c.duplicateVariant();
+    expect(c.currentVariant.id).toBe(dup.id);
+    expect(c.currentStrokes).toHaveLength(1);
+    c.commitStroke(raw(8, 400), 360); // 複製した案にだけ追加
+    expect(c.currentStrokes).toHaveLength(2);
+    c.setVariant(first);
+    expect(c.currentStrokes).toHaveLength(1);
+    expect(c.currentVariants.map((v) => v.id)).toEqual([first, dup.id]);
+
+    c.trashVariant(dup.id);
+    expect(c.currentTrashedVariants.map((v) => v.id)).toEqual([dup.id]);
+    c.newVariant(); // いまは別の案を描いている
+    const drawing = c.currentVariant.id;
+    expect(c.restoreVariant(dup.id)).toBe(true);
+    expect(c.currentVariant.id).toBe(drawing); // 上書きされない
+    expect(c.currentTrashedVariants).toEqual([]);
+  });
+
+  it('最後の案をゴミ箱へ移すと、空の案が補充される。完全削除はゴミ箱の案だけ', () => {
+    const { c } = make();
+    c.addGlyphs('あ');
+    c.commitStroke(raw(), 360);
+    const only = c.currentVariant.id;
+    c.trashVariant(only);
+    expect(c.currentVariants).toHaveLength(1);
+    expect(c.currentStrokes).toEqual([]);
+    expect(c.purgeVariant(c.currentVariant.id)).toBe(false); // 有効な案は消せない
+    expect(c.purgeVariant(only)).toBe(true);
+  });
+
+  it('Undo/Redo は文字ごとに独立: 別の文字を Undo しても影響しない。切り替えると、その文字の履歴が使われる', () => {
+    const { c } = make();
+    c.addGlyphs('あい');
+    c.selectGlyph('U+3042');
+    c.commitStroke(raw(), 360);
+    c.selectGlyph('U+3044');
+    c.commitStroke(raw(8, 200), 360);
+    c.commitStroke(raw(8, 400), 360);
+    c.undo(); // い の最後の 1 画
+    expect(c.currentStrokes).toHaveLength(1);
+    c.selectGlyph('U+3042');
+    expect(c.currentStrokes).toHaveLength(1); // あ は無傷
+    expect(c.canRedo).toBe(false); // い の Redo は あ からは使えない
+    c.undo();
+    expect(c.currentStrokes).toHaveLength(0);
+    c.selectGlyph('U+3044');
+    expect(c.canRedo).toBe(true);
+    c.redo();
+    expect(c.currentStrokes).toHaveLength(2);
+  });
+
+  it('フォントに含まれる文字は、ゴミ箱でなく、採用中の案にストロークがあるものだけ', () => {
+    const { c } = make();
+    c.addGlyphs('あい𠮷');
+    for (const k of ['U+3042', 'U+3044', 'U+20BB7']) {
+      c.selectGlyph(k);
+      c.commitStroke(raw(), 360);
+    }
+    c.selectGlyph('U+3044');
+    c.newVariant(); // い の採用中の案は空
+    c.trashGlyph('U+20BB7');
+    expect(c.fontCodePoints()).toEqual([0x3042]);
+    c.setVariant(c.currentVariants[0]!.id);
+    expect(c.fontCodePoints()).toEqual([0x3042, 0x3044]);
   });
 });

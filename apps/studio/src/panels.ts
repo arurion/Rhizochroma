@@ -6,6 +6,8 @@ import { iconButton, slider, switchRow, textButton } from './widgets';
 
 export interface PaneHelpers {
   toast(message: string): void;
+  /** 取り返しのつかない操作 (完全削除) の確認 */
+  confirm(message: string): boolean;
   openSettings(): void;
   toggleAnimation(): void;
   /** コンパクト表示でドロワーを閉じる (広い画面では何もしない) */
@@ -20,7 +22,7 @@ export interface Pane {
 const head = (title: string, onClose: () => void) =>
   h('div', { class: 'pane-head' }, h('h2', { class: 'pane-title on-glass-text' }, title), iconButton('close', '閉じる', onClose, 'drawer-close'));
 
-/** 左: 文字の追加と一覧 */
+/** 左: 文字の追加と一覧、ゴミ箱 */
 export function createLeftPane(ctrl: StudioController, helpers: PaneHelpers): Pane {
   const input = h('input', {
     class: 'text-input',
@@ -38,26 +40,54 @@ export function createLeftPane(ctrl: StudioController, helpers: PaneHelpers): Pa
     const r = ctrl.addGlyphs(input.value);
     const parts: string[] = [];
     if (r.added.length) parts.push(`${r.added.length} 文字を追加`);
+    if (r.restored.length) parts.push(`${r.restored.length} 文字をゴミ箱から復元`);
     if (r.existing.length) parts.push(`${r.existing.length} 文字は追加済み`);
     if (r.invalid.length) parts.push(`${r.invalid.length} 個は文字として使えません`);
     status.textContent = parts.join(' / ');
     input.value = '';
-    if (r.added.length + r.existing.length > 0) helpers.closeDrawer();
+    if (r.added.length + r.existing.length + r.restored.length > 0) helpers.closeDrawer();
   });
-  const rows = h('div', { class: 'rows', role: 'list' });
-  const el = h('aside', { class: 'pane pane-left glass', 'aria-label': '文字' }, head('文字', helpers.closeDrawer), h('div', { class: 'pane-tools' }, form, status), h('div', { class: 'pane-body content' }, rows));
 
-  const render = (): void => {
+  const rows = h('div', { class: 'rows', role: 'list' });
+  const trashCount = h('span', { class: 'row-sub' });
+  const trashToggle = h('button', { class: 'row trash-toggle', type: 'button', 'aria-expanded': 'false' }, icon('trash'), h('span', { class: 'row-main' }, 'ゴミ箱'), trashCount);
+  const trashRows = h('div', { class: 'rows', role: 'list', hidden: true });
+  trashToggle.addEventListener('click', () => {
+    const open = trashRows.hidden;
+    trashRows.hidden = !open;
+    trashToggle.setAttribute('aria-expanded', String(open));
+  });
+  const el = h(
+    'aside',
+    { class: 'pane pane-left glass', 'aria-label': '文字' },
+    head('文字', helpers.closeDrawer),
+    h('div', { class: 'pane-tools' }, form, status),
+    h('div', { class: 'pane-body content' }, rows, h('div', { class: 'trash' }, trashToggle, trashRows)),
+  );
+
+  const renderGlyphs = (): void => {
     clear(rows);
     for (const g of ctrl.glyphEntries()) {
       const selected = g.key === ctrl.currentKey;
+      const isNotdef = g.codePoint === null;
       const row = h(
-        'button',
-        { class: `row glyph-row${selected ? ' is-selected' : ''}`, type: 'button', 'data-key': g.key, 'aria-current': selected ? 'true' : null, role: 'listitem' },
-        h('span', { class: 'glyph-char' }, g.codePoint === null ? '∅' : g.label),
-        h('span', { class: 'row-main' }, g.codePoint === null ? '.notdef (未定義)' : g.key),
-        h('span', { class: 'row-sub' }, g.strokeCount > 0 ? `${g.strokeCount} 画` : ''),
+        'div',
+        { class: `row has-actions glyph-row${selected ? ' is-selected' : ''}`, 'data-key': g.key, 'aria-current': selected ? 'true' : null, role: 'listitem' },
+        h(
+          'button',
+          { class: 'row-hit', type: 'button' },
+          h('span', { class: 'glyph-char' }, isNotdef ? '∅' : g.label),
+          h('span', { class: 'row-main' }, isNotdef ? '.notdef (未定義)' : g.key),
+          h('span', { class: 'row-sub' }, `${g.strokeCount > 0 ? `${g.strokeCount} 画` : ''}${g.variantCount > 1 ? ` · ${g.variantCount} 案` : ''}`),
+        ),
+        // .notdef は削除できない
+        isNotdef
+          ? null
+          : iconButton('trash', `${g.label} をゴミ箱へ`, () => {
+              if (ctrl.trashGlyph(g.key)) helpers.toast(`${g.label} をゴミ箱に移しました`);
+            }),
       );
+      row.querySelector('.icon-btn')?.addEventListener('click', (e) => e.stopPropagation());
       row.addEventListener('click', () => {
         ctrl.selectGlyph(g.key);
         helpers.closeDrawer();
@@ -65,11 +95,66 @@ export function createLeftPane(ctrl: StudioController, helpers: PaneHelpers): Pa
       rows.append(row);
     }
   };
-  render();
+
+  const trashRow = (title: string, sub: string, mark: string | null, onRestore: () => void, onPurge: () => void): HTMLElement =>
+    h(
+      'div',
+      { class: 'row has-actions trash-row', role: 'listitem' },
+      mark === null ? null : h('span', { class: 'glyph-char' }, mark),
+      h('span', { class: 'row-main' }, title),
+      h('span', { class: 'row-sub' }, sub),
+      iconButton('reset', `${title} を復元`, onRestore),
+      iconButton('trash', `${title} を完全に削除…`, onPurge, 'danger-btn'),
+    );
+
+  const renderTrash = (): void => {
+    clear(trashRows);
+    const glyphs = ctrl.trashedGlyphs();
+    const variants = ctrl.currentTrashedVariants;
+    trashCount.textContent = String(glyphs.length + variants.length);
+    for (const g of glyphs) {
+      trashRows.append(
+        trashRow(
+          g.label,
+          `${g.key}${g.strokeCount > 0 ? ` · ${g.strokeCount} 画` : ''}`,
+          g.label,
+          () => {
+            if (ctrl.restoreGlyph(g.key)) helpers.toast(`${g.label} を復元しました`);
+          },
+          () => {
+            if (helpers.confirm(`「${g.label}」を完全に削除しますか?\n描いた内容はすべて失われ、元に戻せません。`) && ctrl.purgeGlyph(g.key)) helpers.toast(`${g.label} を完全に削除しました`);
+          },
+        ),
+      );
+    }
+    for (const v of variants) {
+      trashRows.append(
+        trashRow(
+          v.name,
+          `この文字の案${v.strokes.length > 0 ? ` · ${v.strokes.length} 画` : ''}`,
+          null,
+          () => {
+            // いま採用中の案は上書きせず、共存させる
+            if (ctrl.restoreVariant(v.id)) helpers.toast(`${v.name} を復元しました (採用中の案はそのままです)`);
+          },
+          () => {
+            if (helpers.confirm(`「${v.name}」を完全に削除しますか?\n描いた内容はすべて失われ、元に戻せません。`) && ctrl.purgeVariant(v.id)) helpers.toast(`${v.name} を完全に削除しました`);
+          },
+        ),
+      );
+    }
+    if (glyphs.length + variants.length === 0) trashRows.append(h('p', { class: 'summary' }, 'ゴミ箱は空です'));
+  };
+
+  renderGlyphs();
+  renderTrash();
   return {
     el,
     update(reason) {
-      if (reason === 'glyph' || reason === 'project' || reason.startsWith('store:')) render();
+      if (reason === 'glyph' || reason === 'project' || reason.startsWith('store:')) {
+        renderGlyphs();
+        renderTrash();
+      }
     },
   };
 }
@@ -108,6 +193,15 @@ export function createRightPane(ctrl: StudioController, helpers: PaneHelpers): P
   const xray = switchRow('X-Ray (輪郭と制御点)', (on) => ctrl.setPrefs({ xray: on }));
   const stylus = switchRow('スタイラス優先 (指では描かない)', (on) => ctrl.setPrefs({ stylusOnly: on }));
 
+  const variantRows = h('div', { class: 'rows', role: 'list' });
+  const newVariantBtn = iconButton('plus', '新しい案を作る', () => {
+    ctrl.newVariant();
+    helpers.toast('新しい案を作りました');
+  });
+  const dupVariantBtn = iconButton('copy', 'いまの案を複製して新しい案にする', () => {
+    ctrl.duplicateVariant();
+    helpers.toast('案を複製しました');
+  });
   const strokeTitle = h('h3', { class: 'group-title' }, '書き順');
   const playBtn = iconButton('play', '書き順を再生', () => helpers.toggleAnimation(), 'play-btn');
   const strokeRows = h('div', { class: 'rows', role: 'list' });
@@ -121,6 +215,7 @@ export function createRightPane(ctrl: StudioController, helpers: PaneHelpers): P
       { class: 'pane-body content' },
       h('section', { class: 'group' }, h('h3', { class: 'group-title' }, 'ペン'), presetRows, width.el, smoothing.el, reset),
       h('section', { class: 'group' }, h('h3', { class: 'group-title' }, '表示'), guidesOn.el, xray.el, stylus.el),
+      h('section', { class: 'group' }, h('div', { class: 'group-head' }, h('h3', { class: 'group-title' }, '案 (書き出されるのは採用中の案)'), h('span', { class: 'head-actions' }, newVariantBtn, dupVariantBtn)), variantRows),
       h('section', { class: 'group' }, h('div', { class: 'group-head' }, strokeTitle, playBtn), strokeRows),
       h('div', { class: 'pane-foot' }, textButton('詳細設定', () => helpers.openSettings(), { icon: 'gear' })),
     ),
@@ -154,13 +249,13 @@ export function createRightPane(ctrl: StudioController, helpers: PaneHelpers): P
 
   const renderStrokes = (): void => {
     clear(strokeRows);
-    const strokes = ctrl.currentCanvas.strokes;
+    const strokes = ctrl.currentStrokes;
     strokeTitle.textContent = strokes.length > 0 ? `書き順 (${strokes.length} 画)` : '書き順';
     playBtn.disabled = strokes.length === 0;
     strokes.forEach((s, i) => {
       const row = h(
         'div',
-        { class: `row stroke-row${s.visible ? '' : ' is-hidden'}`, 'data-id': s.id, role: 'listitem' },
+        { class: `row has-actions stroke-row${s.visible ? '' : ' is-hidden'}`, 'data-id': s.id, role: 'listitem' },
         h('button', { class: 'row-hit', type: 'button' }, h('span', { class: 'row-main' }, `${i + 1} 画目`), h('span', { class: 'row-sub' }, s.preset)),
         h(
           'span',
@@ -183,6 +278,25 @@ export function createRightPane(ctrl: StudioController, helpers: PaneHelpers): P
     syncStrokeClasses();
   };
 
+  const renderVariants = (): void => {
+    clear(variantRows);
+    const active = ctrl.currentVariant.id;
+    for (const v of ctrl.currentVariants) {
+      const selected = v.id === active;
+      const row = h(
+        'div',
+        { class: `row has-actions variant-row${selected ? ' is-selected' : ''}`, 'data-id': v.id, role: 'listitem', 'aria-current': selected ? 'true' : null },
+        h('button', { class: 'row-hit', type: 'button' }, h('span', { class: 'row-main' }, v.name), h('span', { class: 'row-sub' }, `${v.strokes.length} 画${selected ? ' · 採用中' : ''}`)),
+        iconButton('trash', `${v.name} をゴミ箱へ`, () => {
+          if (ctrl.trashVariant(v.id)) helpers.toast(`${v.name} をゴミ箱に移しました (左の「ゴミ箱」から戻せます)`);
+        }),
+      );
+      row.querySelector('.icon-btn')?.addEventListener('click', (e) => e.stopPropagation());
+      row.addEventListener('click', () => ctrl.setVariant(v.id));
+      variantRows.append(row);
+    }
+  };
+
   const syncPrefs = (): void => {
     const p = ctrl.prefs;
     guidesOn.set(p.guideEm || p.guideFace || p.guideBaseline || p.guideCenter);
@@ -191,6 +305,7 @@ export function createRightPane(ctrl: StudioController, helpers: PaneHelpers): P
   };
 
   renderPresets();
+  renderVariants();
   renderStrokes();
   syncPrefs();
 
@@ -207,7 +322,10 @@ export function createRightPane(ctrl: StudioController, helpers: PaneHelpers): P
         width.set(ctrl.pen.baseWidth);
         smoothing.set(ctrl.pen.smoothing);
       }
-      if (reason === 'glyph' || reason === 'project' || reason.startsWith('store:')) renderStrokes();
+      if (reason === 'glyph' || reason === 'project' || reason.startsWith('store:')) {
+        renderVariants();
+        renderStrokes();
+      }
       if (reason === 'selection' || reason === 'hover' || reason === 'stroke') syncStrokeClasses();
       if (reason === 'prefs' || reason === 'project') syncPrefs();
     },

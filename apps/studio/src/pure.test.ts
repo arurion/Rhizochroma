@@ -1,5 +1,5 @@
 import { makeStrokeOptions, type PathCommand } from '@rhizochroma/core';
-import { MemoryStorage, ProjectStore, createProject } from '@rhizochroma/format';
+import { activeStrokes, MemoryStorage, ProjectStore, createProject } from '@rhizochroma/format';
 import { describe, expect, it } from 'vitest';
 import { frameAt, planAnimation, prefixByFraction } from './anim';
 import { guideShapes, xrayGeometry } from './guides';
@@ -18,7 +18,7 @@ function strokesWith(durations: number[], visible: boolean[] = []) {
     });
     if (visible[i] === false) store.setStrokeVisible(key, s.id, false);
   });
-  return store.getCanvas(key)!.strokes;
+  return activeStrokes(store.getCanvas(key)!);
 }
 
 describe('view (パン・ズーム)', () => {

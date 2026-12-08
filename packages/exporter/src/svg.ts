@@ -1,5 +1,5 @@
 import { buildStrokeOutline, type PathCommand } from '@rhizochroma/core';
-import type { Canvas, Stroke } from '@rhizochroma/format';
+import { activeStrokes, type Canvas, type Stroke } from '@rhizochroma/format';
 
 /** 小数 `digits` 桁で丸め、末尾のゼロと -0 を除く。 */
 export function formatNumber(v: number, digits = 3): string {
@@ -53,10 +53,10 @@ export interface SvgOptions {
   digits?: number;
 }
 
-/** 1 文字 (キャンバス) を EM スクエアの SVG として出力する。ストロークごとに 1 つの `<path>`。 */
+/** 1 文字 (キャンバス) の**採用中の案**を EM スクエアの SVG として出力する。ストロークごとに 1 つの `<path>`。 */
 export function canvasToSvg(canvas: Canvas, opts: SvgOptions = {}): string {
   const size = opts.size ?? 1000;
-  const paths = canvas.strokes
+  const paths = activeStrokes(canvas)
     .filter((s) => opts.includeHidden || s.visible)
     .map((s) => {
       const d = pathToSvgD(strokeOutline(s), opts.digits ?? 3);

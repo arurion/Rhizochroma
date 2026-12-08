@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { LayeredCanvas, computeBufferSize, tracePath, type CanvasLike, type Ctx2DLike } from './canvas2d';
+import { activeStrokes } from '@rhizochroma/format';
 import { projectWith } from './testUtil';
 
 function fakeCtx(log: string[]): Ctx2DLike {
@@ -73,7 +74,7 @@ describe('canvas2d', () => {
     const lc = new LayeredCanvas(fakeCanvas([]), fakeCanvas(cLog));
     lc.resize(1000, 1);
     const canvas = projectWith([0x41]).canvases['U+0041']!;
-    const s = canvas.strokes[0]!;
+    const s = activeStrokes(canvas)[0]!;
     const strokes = [s, { ...s, id: 2 }, { ...s, id: 3, visible: false }];
     lc.renderCommitted(strokes);
     expect(cLog.filter((x) => x === 'fill')).toHaveLength(2);
