@@ -1,5 +1,6 @@
 import { clamp, round3 } from './math';
 import type { PathCommand, Point } from './types';
+import { removeInvertedLoops } from './weightMorph';
 
 /**
  * パス簡略化: Schneider 三次ベジェフィッティング (SPEC §2.4)。
@@ -379,6 +380,7 @@ export function simplifyOutline(cmds: readonly PathCommand[], tolerance: number,
   const first = cmds[0];
   const last = cmds[cmds.length - 1];
   if (!first || first.type !== 'M' || !last || last.type !== 'Z') return cmds.slice();
-  const polygon = flattenOutline(cmds, Math.max(Math.min(tolerance, 2), 0.25));
-  return fitClosedPolygon(polygon, tolerance, opts);
-}
+  // 太字化などで輪郭が裏返ってできた逆向きの小ループを取り除いてから、フィッティングする。
+  // (フィッティング後の再チェック・再フィットは、輪郭を許容誤差以上に動かすことがあったため行わない。HANDOFF 参照)
+  const polygon = removeInvertedLoops(flattenOutline(cmds, Math.max(Math.min(tolerance, 2), 0.25)));
+  return fitClosedPolygon(polygon, tolerance, opts);}

@@ -3,6 +3,7 @@ import {
   MAX_WIDTH_PX,
   MIN_WIDTH_PX,
   clamp,
+  morphWeightOptions,
   resolveDynamics,
   sanitizeSmoothing,
   type DynamicsParams,
@@ -300,6 +301,22 @@ export class StudioController {
   // ---- 採用候補 (Variants) ----
   newVariant(): Variant {
     const v = this.#store.createVariant(this.#key);
+    this.#validateSelection();
+    return v;
+  }
+  /**
+   * いまの案から、太字 (bold) / 細字 (light) の案を自動生成して採用する。全ストロークの幅へ一括で ±weightStep [px] を足す
+   * (rawPoints は変えない非破壊の変形。幅の下限 w_min > 0 は保たれる)。元の案は変わらない。
+   */
+  createWeightVariant(kind: 'bold' | 'light'): Variant {
+    const step = this.#prefs.weightStep * (kind === 'bold' ? 1 : -1);
+    const base = this.currentVariant;
+    const label = kind === 'bold' ? '太字' : '細字';
+    const v = this.#store.createVariant(this.#key, {
+      duplicateFrom: base.id,
+      name: `${base.name} ${label} (${kind === 'bold' ? '+' : '−'}${Math.abs(step)}px)`,
+      mapOptions: (o) => morphWeightOptions(o, step),
+    });
     this.#validateSelection();
     return v;
   }

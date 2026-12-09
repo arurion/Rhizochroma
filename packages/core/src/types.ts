@@ -96,6 +96,11 @@ export interface StrokeOptions {
   dynamics: DynamicsParams;
   /** 筆圧の効き具合 0..1 (省略時 0.6)。筆圧が実際に変動しているストロークにのみ作用する。 */
   pressureSensitivity?: number;
+  /**
+   * ウェイト変形 Δf [px] (省略時 0)。計算した各点の幅に一律に足す。Bold (> 0) / Light (< 0) の案の生成に使う。
+   * 幅は常に [0.5, 50] px にクランプされるので、Light でも w_min > 0 を下回らない。
+   */
+  weightDelta?: number;
 }
 
 /** SPEC §3.2 の cachedOutline と同形。Lean の PathCmd に対応。 */

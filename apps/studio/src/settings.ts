@@ -62,6 +62,17 @@ export function createSettings(ctrl: StudioController, helpers: SettingsHelpers)
     guideCenter: switchRow('中心線', (on) => ctrl.setPrefs({ guideCenter: on })),
   };
 
+  // ---- 太字・細字の案 ----
+  const weightStep = slider({
+    label: '太字・細字の変化量',
+    min: 0.5,
+    max: 20,
+    step: 0.5,
+    value: ctrl.prefs.weightStep,
+    format: (v) => `${formatNumber(v)} px`,
+    onInput: (v) => ctrl.setPrefs({ weightStep: v }),
+  });
+
   // ---- データ ----
   const saveStatus = h('p', { class: 'summary', 'aria-live': 'polite' });
   const checkOut = h('div', { class: 'check-list', 'aria-live': 'polite' });
@@ -141,6 +152,7 @@ export function createSettings(ctrl: StudioController, helpers: SettingsHelpers)
       { class: 'sheet-body content' },
       h('section', { class: 'group' }, h('h3', { class: 'group-title' }, 'ペンの詳細'), summary, paramsBox, h('div', { class: 'btn-row' }, resetBtn), h('div', { class: 'field-row' }, nameInput, saveAs), h('div', { class: 'btn-row' }, overwrite, del), msg),
       h('section', { class: 'group' }, h('h3', { class: 'group-title' }, '表示'), sw.glass.el, sw.guideEm.el, sw.guideFace.el, sw.guideBaseline.el, sw.guideCenter.el),
+      h('section', { class: 'group' }, h('h3', { class: 'group-title' }, '太字・細字の案'), h('p', { class: 'summary' }, '右ペインの「案」から、いまの案を元に太字・細字の案を自動で作れます。全ストロークの幅へ、ここで決めた分を足し引きします (元の案は変わりません)。'), weightStep.el),
       h('section', { class: 'group' }, h('h3', { class: 'group-title' }, '書き出しと保存'), saveStatus, data, h('div', { class: 'btn-row' }, checkBtn), checkOut),
     ),
   );
@@ -193,6 +205,7 @@ export function createSettings(ctrl: StudioController, helpers: SettingsHelpers)
     sw.guideFace.set(p.guideFace);
     sw.guideBaseline.set(p.guideBaseline);
     sw.guideCenter.set(p.guideCenter);
+    weightStep.set(p.weightStep);
   };
   const syncSave = (): void => {
     const s = ctrl.saveState;

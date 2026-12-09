@@ -218,7 +218,7 @@ export interface ComputeWidthsOptions {
  */
 export function computeWidths(
   points: readonly RawPoint[],
-  options: Pick<StrokeOptions, 'model' | 'baseWidth' | 'dynamics' | 'pressureSensitivity'>,
+  options: Pick<StrokeOptions, 'model' | 'baseWidth' | 'dynamics' | 'pressureSensitivity' | 'weightDelta'>,
   opts: ComputeWidthsOptions = {},
 ): number[] {
   const n = points.length;
@@ -227,7 +227,8 @@ export function computeWidths(
   const d = resolveDynamics(model, options.dynamics);
   const base = sanitizeBaseWidth(options.baseWidth, model);
   const bounds = widthBounds();
-  if (model === 'Cobalt') return points.map(() => clampWidth(base, bounds));
+  const delta = typeof options.weightDelta === 'number' && Number.isFinite(options.weightDelta) ? options.weightDelta : 0;
+  if (model === 'Cobalt') return points.map(() => clampWidth(base + delta, bounds));
 
   const v = pointVelocities(points);
   const sens = clamp(options.pressureSensitivity ?? DEFAULT_PRESSURE_SENSITIVITY, 0, 1);
@@ -265,7 +266,7 @@ export function computeWidths(
     if (usePressure && typeof pr === 'number' && Number.isFinite(pr)) {
       w *= lerp(1, 0.5 + clamp(pr, 0, 1), sens);
     }
-    widths.push(clampWidth(w, bounds));
+    widths.push(clampWidth(w + delta, bounds)); // ウェイト変形。最小幅 > 0 を下回らない
   }
 
   if (model === 'Rococo') return applyRococoTaper(points, widths, smoothedKinematics(points), d, (opts.final ?? true) ? 1 : d.liveRatio);

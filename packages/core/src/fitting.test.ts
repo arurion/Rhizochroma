@@ -4,6 +4,7 @@ import { makeStrokeOptions } from './options';
 import { buildStrokeOutline } from './pipeline';
 import { randomStroke, rng } from './testUtil';
 import { isClosedOutline, type PathCommand, type Point } from './types';
+import { removeInvertedLoops } from './weightMorph';
 
 function distToSegment(p: Point, a: Point, b: Point): number {
   const dx = b.x - a.x;
@@ -71,7 +72,8 @@ describe('fitting (Schneider)', () => {
         const dense = buildStrokeOutline(randomStroke(rand, 8 + trial * 6), o);
         const simple = simplifyOutline(dense, o.simplifyTolerance);
         expect(isClosedOutline(simple)).toBe(true);
-        const fine = flattenOutline(dense, 0.5);
+        // 基準は「逆向きの小ループを除いた元の輪郭」(簡略化はそれを取り除くため)
+        const fine = removeInvertedLoops(flattenOutline(dense, 0.5));
         expect(maxDeviation(fine, flattenOutline(simple, 0.5))).toBeLessThanOrEqual(o.simplifyTolerance * 1.5);
         expect(simple.length).toBeLessThan(dense.length * 0.8);
       }
