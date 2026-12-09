@@ -145,6 +145,9 @@ export function sanitizeStrokeOptions(o: StrokeOptions): StrokeOptions {
   if (typeof o.pressureSensitivity === 'number' && Number.isFinite(o.pressureSensitivity)) {
     out.pressureSensitivity = clamp(o.pressureSensitivity, 0, 1);
   }
+  if (typeof o.weightDelta === 'number' && Number.isFinite(o.weightDelta) && o.weightDelta !== 0) {
+    out.weightDelta = clamp(o.weightDelta, -MAX_WIDTH_PX, MAX_WIDTH_PX);
+  }
   return out;
 }
 

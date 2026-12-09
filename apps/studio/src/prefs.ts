@@ -13,6 +13,8 @@ export interface Prefs {
   xray: boolean;
   leftCollapsed: boolean;
   rightCollapsed: boolean;
+  /** 太字・細字の案を作るときの幅の変化量 [px] (0.5〜20) */
+  weightStep: number;
 }
 
 export const DEFAULT_PREFS: Readonly<Prefs> = {
@@ -25,6 +27,7 @@ export const DEFAULT_PREFS: Readonly<Prefs> = {
   xray: false,
   leftCollapsed: false,
   rightCollapsed: false,
+  weightStep: 3,
 };
 
 export const PREFS_KEY = 'rhizochroma.prefs.v1';
@@ -33,8 +36,11 @@ export function sanitizePrefs(input: unknown): Prefs {
   const out: Prefs = { ...DEFAULT_PREFS };
   if (typeof input !== 'object' || input === null) return out;
   const o = input as Record<string, unknown>;
+  const target = out as unknown as Record<string, boolean | number>;
   for (const k of Object.keys(DEFAULT_PREFS) as (keyof Prefs)[]) {
-    if (typeof o[k] === 'boolean') out[k] = o[k] as boolean;
+    const v = o[k];
+    if (typeof DEFAULT_PREFS[k] === 'boolean' && typeof v === 'boolean') target[k] = v;
+    else if (typeof DEFAULT_PREFS[k] === 'number' && typeof v === 'number' && Number.isFinite(v)) target[k] = k === 'weightStep' ? Math.min(Math.max(v, 0.5), 20) : v;
   }
   return out;
 }

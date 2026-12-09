@@ -544,4 +544,16 @@ describe('Studio: プロジェクトの切り替え (ファイルを経由しな
     expect(ctrl.projects).toHaveLength(2);
     expect(ctrl.activeProjectId).toBe(2);
   });
+
+  it('右ペインの「太字の案を作る」「細字の案を作る」で、案が増えて採用される', () => {
+    ctrl.addGlyphs('あ');
+    const stage = fixLayout();
+    stroke(stage);
+    const make = (label: string) => Array.from(root.querySelectorAll<HTMLButtonElement>('.pane-right .btn')).find((x) => x.textContent?.includes(label))!;
+    make('太字の案を作る').click();
+    expect(root.querySelectorAll('.variant-row')).toHaveLength(2);
+    expect(q('.variant-row.is-selected .row-main').textContent).toContain('太字');
+    make('細字の案を作る').click();
+    expect(root.querySelectorAll('.variant-row')).toHaveLength(3);
+  });
 });

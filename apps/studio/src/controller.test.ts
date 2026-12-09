@@ -544,3 +544,46 @@ describe('StudioController: 採用候補・ゴミ箱・独立 Undo', () => {
     expect(c.fontCodePoints()).toEqual([0x3042, 0x3044]);
   });
 });
+
+describe('StudioController: 太字・細字の案 (ウェイト変形)', () => {
+  const widthOf = (c: StudioController) => {
+    const pts = c.currentStrokes[0]!.cachedOutline!;
+    const ys = pts.flatMap((x) => (x.type === 'Z' ? [] : [x.y]));
+    return Math.max(...ys) - Math.min(...ys);
+  };
+
+  it('いまの案を元に、太字・細字の案を新しい採用候補として作る。元の案は変わらず、幅は太く/細くなる', () => {
+    const { c } = make();
+    c.addGlyphs('あ');
+    c.selectPreset(c.library.find((p) => p.name === 'Cobalt')!.id);
+    c.commitStroke(raw(), 360);
+    const original = c.currentVariant.id;
+    const base = widthOf(c);
+
+    const bold = c.createWeightVariant('bold');
+    expect(c.currentVariant.id).toBe(bold.id);
+    expect(bold.name).toContain('太字');
+    expect(c.currentStrokes[0]!.options.weightDelta).toBe(3);
+    expect(widthOf(c)).toBeGreaterThan(base);
+    expect(c.currentStrokes[0]!.rawPoints).toEqual(c.currentVariants.find((v) => v.id === original)!.strokes[0]!.rawPoints); // 非破壊
+
+    c.setVariant(original);
+    const light = c.createWeightVariant('light');
+    expect(light.name).toContain('細字');
+    expect(widthOf(c)).toBeLessThan(base);
+    c.setVariant(original);
+    expect(widthOf(c)).toBeCloseTo(base, 6); // 元の案は無傷
+    expect(c.currentStrokes[0]!.options.weightDelta).toBeUndefined();
+    expect(c.currentVariants).toHaveLength(3);
+  });
+
+  it('変化量は設定 (weightStep) で変えられ、範囲 0.5〜20 に収まる', () => {
+    const { c } = make();
+    c.addGlyphs('あ');
+    c.commitStroke(raw(), 360);
+    c.setPrefs({ weightStep: 5 });
+    c.createWeightVariant('bold');
+    expect(c.currentStrokes[0]!.options.weightDelta).toBe(5);
+    expect(new StudioController({ presetStorage: new MemoryStorage(), prefsStorage: Object.assign(new MemoryStorage(), {}) }).prefs.weightStep).toBe(3);
+  });
+});

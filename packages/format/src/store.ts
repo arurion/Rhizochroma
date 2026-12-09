@@ -156,20 +156,29 @@ export class ProjectStore {
 
   // ---- 採用候補 (Variants) ----
 
-  /** 新しい案を作って採用する。duplicateFrom を渡すと、その案のストロークを複製 (新しい ID) する。 */
-  createVariant(key: string, opts: { name?: string; duplicateFrom?: number } = {}): Variant {
+  /**
+   * 新しい案を作って採用する。duplicateFrom を渡すと、その案のストロークを複製 (新しい ID) する。
+   * mapOptions を渡すと、複製したストロークの options を変換して輪郭を再構築する (Bold / Light の案の生成など)。
+   */
+  createVariant(
+    key: string,
+    opts: { name?: string; duplicateFrom?: number; mapOptions?: (o: StrokeOptions) => StrokeOptions } = {},
+  ): Variant {
     const c = this.#canvas(key);
     const id = this.#project.nextVariantId;
     let nextStrokeId = this.#project.nextStrokeId;
     let strokes: Stroke[] = [];
     const src = opts.duplicateFrom === undefined ? undefined : c.variants.find((v) => v.id === opts.duplicateFrom);
     if (src) {
-      strokes = src.strokes.map((s) => ({
-        ...s,
-        id: nextStrokeId++,
-        rawPoints: s.rawPoints.map((p) => ({ ...p })),
-        ...(s.cachedOutline ? { cachedOutline: s.cachedOutline.map((x) => ({ ...x })) } : {}),
-      }));
+      strokes = src.strokes.map((s) => {
+        const rawPoints = s.rawPoints.map((p) => ({ ...p }));
+        if (!opts.mapOptions) {
+          return { ...s, id: nextStrokeId++, rawPoints, ...(s.cachedOutline ? { cachedOutline: s.cachedOutline.map((x) => ({ ...x })) } : {}) };
+        }
+        // ウェイト変形などで options を変えた複製: rawPoints はそのまま、輪郭だけ再構築する (非破壊)
+        const options = sanitizeStrokeOptions(opts.mapOptions(s.options));
+        return { ...s, id: nextStrokeId++, options, rawPoints, cachedOutline: buildStrokeOutline(rawPoints, options, { final: true, simplify: true }) };
+      });
     }
     const variant: Variant = { id, name: opts.name?.trim() || `案${c.variants.length + 1}`, deletedAt: null, strokes };
     this.#project = { ...this.#project, nextVariantId: id + 1, nextStrokeId };

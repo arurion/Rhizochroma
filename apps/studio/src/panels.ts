@@ -212,6 +212,14 @@ export function createRightPane(ctrl: StudioController, helpers: PaneHelpers): P
     ctrl.duplicateVariant();
     helpers.toast('案を複製しました');
   });
+  const boldBtn = textButton('太字の案を作る', () => {
+    const v = ctrl.createWeightVariant('bold');
+    helpers.toast(`「${v.name}」を作りました`);
+  });
+  const lightBtn = textButton('細字の案を作る', () => {
+    const v = ctrl.createWeightVariant('light');
+    helpers.toast(`「${v.name}」を作りました`);
+  });
   const strokeTitle = h('h3', { class: 'group-title' }, '書き順');
   const playBtn = iconButton('play', '書き順を再生', () => helpers.toggleAnimation(), 'play-btn');
   const strokeRows = h('div', { class: 'rows', role: 'list' });
@@ -225,7 +233,7 @@ export function createRightPane(ctrl: StudioController, helpers: PaneHelpers): P
       { class: 'pane-body content' },
       h('section', { class: 'group' }, h('h3', { class: 'group-title' }, 'ペン'), presetRows, width.el, smoothing.el, reset),
       h('section', { class: 'group' }, h('h3', { class: 'group-title' }, '表示'), guidesOn.el, xray.el, stylus.el),
-      h('section', { class: 'group' }, h('div', { class: 'group-head' }, h('h3', { class: 'group-title' }, '案 (書き出されるのは採用中の案)'), h('span', { class: 'head-actions' }, newVariantBtn, dupVariantBtn)), variantRows),
+      h('section', { class: 'group' }, h('div', { class: 'group-head' }, h('h3', { class: 'group-title' }, '案 (書き出されるのは採用中の案)'), h('span', { class: 'head-actions' }, newVariantBtn, dupVariantBtn)), variantRows, h('div', { class: 'btn-row' }, boldBtn, lightBtn)),
       h('section', { class: 'group' }, h('div', { class: 'group-head' }, strokeTitle, playBtn), strokeRows),
       h('div', { class: 'pane-foot' }, textButton('詳細設定', () => helpers.openSettings(), { icon: 'gear' })),
     ),
