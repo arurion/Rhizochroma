@@ -1,3 +1,4 @@
+import { HINT_PPEM_CHOICES } from '@rhizochroma/exporter';
 import { DYNAMICS_RANGES, MODEL_PARAM_KEYS, type DynamicsParams } from '@rhizochroma/core';
 import type { StudioController } from './controller';
 import { clear, h } from './dom';
@@ -71,6 +72,14 @@ export function createSettings(ctrl: StudioController, helpers: SettingsHelpers)
     value: ctrl.prefs.weightStep,
     format: (v) => `${formatNumber(v)} px`,
     onInput: (v) => ctrl.setPrefs({ weightStep: v }),
+  });
+
+  // ---- 書き出しのヒンティング (既定オフ。オフの間は ppem を無効にして、配置を動かさない) ----
+  const hintSw = switchRow('書き出し時にグリッドへ合わせる (ヒンティング)', (on) => ctrl.setPrefs({ hinting: on }));
+  const ppemBtns = HINT_PPEM_CHOICES.map((p) => {
+    const b = h('button', { class: 'btn', type: 'button', 'aria-pressed': 'false', 'aria-label': `格子 ${p} ppem` }, `${p} ppem`);
+    b.addEventListener('click', () => ctrl.setPrefs({ hintingPpem: p }));
+    return b;
   });
 
   // ---- データ ----
@@ -153,7 +162,7 @@ export function createSettings(ctrl: StudioController, helpers: SettingsHelpers)
       h('section', { class: 'group' }, h('h3', { class: 'group-title' }, 'ペンの詳細'), summary, paramsBox, h('div', { class: 'btn-row' }, resetBtn), h('div', { class: 'field-row' }, nameInput, saveAs), h('div', { class: 'btn-row' }, overwrite, del), msg),
       h('section', { class: 'group' }, h('h3', { class: 'group-title' }, '表示'), sw.glass.el, sw.guideEm.el, sw.guideFace.el, sw.guideBaseline.el, sw.guideCenter.el),
       h('section', { class: 'group' }, h('h3', { class: 'group-title' }, '太字・細字の案'), h('p', { class: 'summary' }, '右ペインの「案」から、いまの案を元に太字・細字の案を自動で作れます。全ストロークの幅へ、ここで決めた分を足し引きします (元の案は変わりません)。'), weightStep.el),
-      h('section', { class: 'group' }, h('h3', { class: 'group-title' }, '書き出しと保存'), saveStatus, data, h('div', { class: 'btn-row' }, checkBtn), checkOut),
+      h('section', { class: 'group' }, h('h3', { class: 'group-title' }, '書き出しと保存'), hintSw.el, h('div', { class: 'btn-row ppem-row', role: 'group', 'aria-label': '格子の細かさ' }, ...ppemBtns), h('p', { class: 'summary' }, '小さな文字の太さムラを抑えます。線が少し動くので、既定ではオフです。ppem が小さいほど格子が粗く、動きが大きくなります。'), saveStatus, data, h('div', { class: 'btn-row' }, checkBtn), checkOut),
     ),
   );
   const scrim = h('div', { class: 'scrim' });
@@ -206,6 +215,11 @@ export function createSettings(ctrl: StudioController, helpers: SettingsHelpers)
     sw.guideBaseline.set(p.guideBaseline);
     sw.guideCenter.set(p.guideCenter);
     weightStep.set(p.weightStep);
+    hintSw.set(p.hinting);
+    ppemBtns.forEach((b, i) => {
+      b.setAttribute('aria-pressed', String(HINT_PPEM_CHOICES[i] === p.hintingPpem));
+      b.disabled = !p.hinting;
+    });
   };
   const syncSave = (): void => {
     const s = ctrl.saveState;
