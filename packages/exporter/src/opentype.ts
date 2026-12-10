@@ -2,6 +2,7 @@
 import type { PathCommand } from '@rhizochroma/core';
 import { NOTDEF_KEY, activeStrokes, glyphNameFor, isUnicodeScalar, parseGlyphKey, type Canvas, type Project } from '@rhizochroma/format';
 import * as otNamespace from 'opentype.js';
+import { hintCommands, type HintCommand, type HintOptions } from './hinting';
 import { strokeOutline } from './svg';
 
 /**
@@ -62,11 +63,41 @@ function appendOutline(path: InstanceType<OpenType['Path']>, cmds: readonly Path
   }
 }
 
-/** 採用中の案の表示中ストロークの輪郭を、フォント座標のひとつの Path にまとめる (重なりは nonzero で和集合になる)。 */
-export function canvasToFontPath(canvas: Canvas, m: FontMetrics): InstanceType<OpenType['Path']> {
+/** フォント座標の Path をグリッドへ寄せた新しい Path にする (元の Path は変えない)。M/L/Q/C/Z の並びは変わらない。 */
+export function hintPath(path: InstanceType<OpenType['Path']>, unitsPerEm: number, opts: HintOptions = {}): InstanceType<OpenType['Path']> {
+  const hinted = hintCommands(path.commands as unknown as HintCommand[], unitsPerEm, opts);
+  const out = new ot.Path();
+  for (const c of hinted) {
+    switch (c.type) {
+      case 'M':
+        out.moveTo(c.x, c.y);
+        break;
+      case 'L':
+        out.lineTo(c.x, c.y);
+        break;
+      case 'C':
+        out.curveTo(c.x1, c.y1, c.x2, c.y2, c.x, c.y);
+        break;
+      case 'Q':
+        // opentype.js 2.0.0 の Path.quadTo の型は宣言していないので、コマンドを直接積む
+        out.commands.push({ type: 'Q', x1: c.x1, y1: c.y1, x: c.x, y: c.y });
+        break;
+      case 'Z':
+        out.close();
+        break;
+    }
+  }
+  return out;
+}
+
+/**
+ * 採用中の案の表示中ストロークの輪郭を、フォント座標のひとつの Path にまとめる (重なりは nonzero で和集合になる)。
+ * `hint` を渡すと、まとめたあとでグリッドへ寄せる (SPEC §3.3-C)。
+ */
+export function canvasToFontPath(canvas: Canvas, m: FontMetrics, hint?: HintOptions): InstanceType<OpenType['Path']> {
   const path = new ot.Path();
   for (const s of activeStrokes(canvas)) if (s.visible) appendOutline(path, strokeOutline(s), m);
-  return path;
+  return hint ? hintPath(path, m.unitsPerEm, hint) : path;
 }
 
 export function hasVisibleStrokes(canvas: Canvas | undefined): boolean {
@@ -101,6 +132,11 @@ export interface FontBuildOptions {
   styleName?: string;
   /** ストロークが無い文字も (空のグリフとして) 含める。既定 false */
   includeEmpty?: boolean;
+  /**
+   * 簡易グリッドフィッティング (SPEC §3.3-C)。`true` で既定値、オブジェクトで細かく指定。
+   * 未指定・`false` のときは出力を一切変えない。`.notdef` の標準の枠は対象外 (すでに整数座標)。
+   */
+  hinting?: boolean | HintOptions;
 }
 
 export interface BuiltFont {
@@ -121,6 +157,7 @@ export interface BuiltFont {
 export function buildFont(project: Project, opts: FontBuildOptions = {}): BuiltFont {
   const m = metricsOf(project);
   const scale = m.unitsPerEm / 1000;
+  const hint: HintOptions | undefined = opts.hinting === true ? {} : opts.hinting || undefined;
   const glyphs: InstanceType<OpenType['Glyph']>[] = [];
   const skipped: BuiltFont['skipped'] = [];
 
@@ -130,7 +167,7 @@ export function buildFont(project: Project, opts: FontBuildOptions = {}): BuiltF
     new ot.Glyph({
       name: '.notdef',
       advanceWidth: notdefAdvance,
-      path: hasVisibleStrokes(notdefCanvas) ? canvasToFontPath(notdefCanvas!, m) : defaultNotdefPath(m, notdefAdvance),
+      path: hasVisibleStrokes(notdefCanvas) ? canvasToFontPath(notdefCanvas!, m, hint) : defaultNotdefPath(m, notdefAdvance),
     }),
   );
 
@@ -165,7 +202,7 @@ export function buildFont(project: Project, opts: FontBuildOptions = {}): BuiltF
         name,
         unicode: cp,
         advanceWidth: Math.round(canvas.advanceWidth * scale),
-        path: canvasToFontPath(canvas, m),
+        path: canvasToFontPath(canvas, m, hint),
       }),
     );
     codePoints.push(cp);

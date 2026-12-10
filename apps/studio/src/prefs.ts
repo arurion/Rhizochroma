@@ -1,3 +1,4 @@
+import { DEFAULT_HINT_PPEM, HINT_PPEM_CHOICES } from '@rhizochroma/exporter';
 import type { KeyValueStorage } from '@rhizochroma/format';
 
 export interface Prefs {
@@ -15,6 +16,10 @@ export interface Prefs {
   rightCollapsed: boolean;
   /** 太字・細字の案を作るときの幅の変化量 [px] (0.5〜20) */
   weightStep: number;
+  /** 書き出し時のグリッドフィッティング (ヒンティング)。手書きの造形を優先して既定はオフ (SPEC §3.3-C) */
+  hinting: boolean;
+  /** ヒンティングの仮想グリッドの ppem (HINT_PPEM_CHOICES のいずれか) */
+  hintingPpem: number;
 }
 
 export const DEFAULT_PREFS: Readonly<Prefs> = {
@@ -28,6 +33,8 @@ export const DEFAULT_PREFS: Readonly<Prefs> = {
   leftCollapsed: false,
   rightCollapsed: false,
   weightStep: 3,
+  hinting: false,
+  hintingPpem: DEFAULT_HINT_PPEM,
 };
 
 export const PREFS_KEY = 'rhizochroma.prefs.v1';
@@ -40,7 +47,10 @@ export function sanitizePrefs(input: unknown): Prefs {
   for (const k of Object.keys(DEFAULT_PREFS) as (keyof Prefs)[]) {
     const v = o[k];
     if (typeof DEFAULT_PREFS[k] === 'boolean' && typeof v === 'boolean') target[k] = v;
-    else if (typeof DEFAULT_PREFS[k] === 'number' && typeof v === 'number' && Number.isFinite(v)) target[k] = k === 'weightStep' ? Math.min(Math.max(v, 0.5), 20) : v;
+    else if (typeof DEFAULT_PREFS[k] === 'number' && typeof v === 'number' && Number.isFinite(v)) {
+      if (k === 'hintingPpem') target[k] = (HINT_PPEM_CHOICES as readonly number[]).includes(v) ? v : DEFAULT_HINT_PPEM;
+      else target[k] = k === 'weightStep' ? Math.min(Math.max(v, 0.5), 20) : v;
+    }
   }
   return out;
 }

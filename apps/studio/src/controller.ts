@@ -500,7 +500,8 @@ export class StudioController {
     return { name: `${cp === null ? 'notdef' : glyphKey(cp)}.svg`, text: canvasToSvg(c, { color: '#000000' }) };
   }
   exportOtf() {
-    const built = buildFontBuffer(this.#store.project);
+    const { hinting, hintingPpem } = this.#prefs;
+    const built = buildFontBuffer(this.#store.project, hinting ? { hinting: { ppem: hintingPpem } } : {});
     return { name: 'rhizochroma.otf', buffer: built };
   }
   /** フォントに含まれる文字 (ゴミ箱でなく、採用中の案にストロークがある) のコードポイント */
