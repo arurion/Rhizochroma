@@ -1,4 +1,4 @@
-import type { StudioController } from './controller';
+import { VARIANT_NAME_MAX, type StudioController } from './controller';
 import { clear, h } from './dom';
 import { icon } from './icons';
 import { MODEL_LABEL, formatNumber } from './labels';
@@ -296,20 +296,57 @@ export function createRightPane(ctrl: StudioController, helpers: PaneHelpers): P
     syncStrokeClasses();
   };
 
+  // 案の名前変更 (その場の入力欄。プロジェクト一覧と同じ操作感)。Undo 履歴には載せない。
+  let renamingVariantId: number | null = null;
   const renderVariants = (): void => {
     clear(variantRows);
     const active = ctrl.currentVariant.id;
-    for (const v of ctrl.currentVariants) {
+    const variants = ctrl.currentVariants;
+    if (renamingVariantId !== null && !variants.some((v) => v.id === renamingVariantId)) renamingVariantId = null;
+    for (const v of variants) {
+      if (renamingVariantId === v.id) {
+        const input = h('input', { class: 'text-input', type: 'text', value: v.name, 'aria-label': '案の名前', maxlength: VARIANT_NAME_MAX, autocomplete: 'off' });
+        const stop = (): void => {
+          renamingVariantId = null;
+          renderVariants();
+        };
+        const commit = (): void => {
+          renamingVariantId = null;
+          if (ctrl.renameVariant(v.id, input.value)) return; // 成功すると store 通知で再描画される
+          helpers.toast('名前を入力してください');
+          renamingVariantId = v.id; // 空のままなら入力を続けられるようにする
+          renderVariants();
+        };
+        input.addEventListener('keydown', (e) => {
+          if ((e as KeyboardEvent).key === 'Enter') commit();
+          if ((e as KeyboardEvent).key === 'Escape') {
+            e.stopPropagation();
+            stop();
+          }
+        });
+        variantRows.append(
+          h('div', { class: 'row has-actions variant-row is-renaming', 'data-id': v.id, role: 'listitem' }, input, iconButton('check', '案の名前を決定', commit), iconButton('close', '名前の変更をやめる', stop)),
+        );
+        queueMicrotask(() => {
+          input.focus();
+          input.select();
+        });
+        continue;
+      }
       const selected = v.id === active;
       const row = h(
         'div',
         { class: `row has-actions variant-row${selected ? ' is-selected' : ''}`, 'data-id': v.id, role: 'listitem', 'aria-current': selected ? 'true' : null },
         h('button', { class: 'row-hit', type: 'button' }, h('span', { class: 'row-main' }, v.name), h('span', { class: 'row-sub' }, `${v.strokes.length} 画${selected ? ' · 採用中' : ''}`)),
+        iconButton('edit', `${v.name} の名前を変える`, () => {
+          renamingVariantId = v.id;
+          renderVariants();
+        }),
         iconButton('trash', `${v.name} をゴミ箱へ`, () => {
           if (ctrl.trashVariant(v.id)) helpers.toast(`${v.name} をゴミ箱に移しました (左の「ゴミ箱」から戻せます)`);
         }),
       );
-      row.querySelector('.icon-btn')?.addEventListener('click', (e) => e.stopPropagation());
+      row.querySelectorAll('.icon-btn').forEach((b) => b.addEventListener('click', (e) => e.stopPropagation()));
       row.addEventListener('click', () => ctrl.setVariant(v.id));
       variantRows.append(row);
     }
@@ -341,6 +378,7 @@ export function createRightPane(ctrl: StudioController, helpers: PaneHelpers): P
         smoothing.set(ctrl.pen.smoothing);
       }
       if (reason === 'glyph' || reason === 'project' || reason.startsWith('store:')) {
+        if (reason === 'glyph' || reason === 'project') renamingVariantId = null;
         renderVariants();
         renderStrokes();
       }

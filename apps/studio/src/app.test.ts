@@ -356,6 +356,44 @@ describe('Studio (スモーク: 実際にマウントして操作する)', () =>
     expect(root.querySelectorAll('.variant-row')).toHaveLength(2);
   });
 
+  it('案の名前変更: 鉛筆でその場の入力欄 → Enter で決定 / Escape で取りやめ / 空は拒否して入力を続けられる', () => {
+    ctrl.addGlyphs('あ');
+    const key = (el: Element, k: string) => el.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));
+    btn(q('.variant-row'), '案1 の名前を変える').click();
+    const input = () => q<HTMLInputElement>('.variant-row.is-renaming input');
+    expect(input().value).toBe('案1');
+    expect(input().maxLength).toBe(40);
+    input().value = '清書';
+    key(input(), 'Enter');
+    expect(ctrl.currentVariant.name).toBe('清書');
+    expect(q('.variant-row .row-main').textContent).toBe('清書');
+    expect(root.querySelector('.is-renaming')).toBeNull();
+
+    // Escape: 変更しない
+    btn(q('.variant-row'), '清書 の名前を変える').click();
+    input().value = 'やめる';
+    key(input(), 'Escape');
+    expect(ctrl.currentVariant.name).toBe('清書');
+    expect(root.querySelector('.is-renaming')).toBeNull();
+
+    // 空: 拒否して入力欄は残る。決定ボタンでも同じ
+    btn(q('.variant-row'), '清書 の名前を変える').click();
+    input().value = '   ';
+    btn(q('.variant-row.is-renaming'), '案の名前を決定').click();
+    expect(ctrl.currentVariant.name).toBe('清書');
+    expect(root.querySelector('.is-renaming')).not.toBeNull();
+    input().value = '決定版';
+    btn(q('.variant-row.is-renaming'), '案の名前を決定').click();
+    expect(q('.variant-row .row-main').textContent).toBe('決定版');
+
+    // 名前変更の操作では、採用中の案が切り替わらない (行クリックが伝播しない)
+    ctrl.newVariant();
+    const first = root.querySelectorAll<HTMLElement>('.variant-row')[0]!;
+    const activeBefore = ctrl.currentVariant.id;
+    btn(first, '決定版 の名前を変える').click();
+    expect(ctrl.currentVariant.id).toBe(activeBefore);
+  });
+
   it('文字をゴミ箱へ → 左のゴミ箱に出て、復元で戻る。完全削除は確認を出し、キャンセルなら消えない', () => {
     ctrl.addGlyphs('あい');
     expect(root.querySelectorAll('.glyph-row')).toHaveLength(3);

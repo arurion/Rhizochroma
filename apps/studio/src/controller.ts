@@ -56,6 +56,9 @@ import {
 } from '@rhizochroma/format';
 import { loadPrefs, savePrefs, type Prefs } from './prefs';
 
+/** 案の名前の最大文字数 (コードポイント) */
+export const VARIANT_NAME_MAX = 40;
+
 /** 作業中のペン。標準/保存済みプリセットから作る「作業コピー」で、太さ・手ブレ補正・詳細係数を一時的に上書きできる。 */
 export interface PenState {
   presetId: number;
@@ -330,8 +333,9 @@ export class StudioController {
     if (ok) this.#validateSelection();
     return ok;
   }
+  /** 案の名前を変える (前後の空白は除く。空は拒否。長さは 40 文字まで: コードポイント単位でサロゲートペアを割らない)。Undo 履歴には載せない。 */
   renameVariant(vid: number, name: string): boolean {
-    return this.#store.renameVariant(this.#key, vid, name);
+    return this.#store.renameVariant(this.#key, vid, Array.from(name.trim()).slice(0, VARIANT_NAME_MAX).join(''));
   }
   trashVariant(vid: number): boolean {
     const ok = this.#store.softDeleteVariant(this.#key, vid);

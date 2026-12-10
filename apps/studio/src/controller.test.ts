@@ -1,7 +1,7 @@
 import { DYNAMICS_RANGES } from '@rhizochroma/core';
 import { MemoryStorage, MemoryWorkspaceBackend, PRESET_STORAGE_KEY, loadPresetLibrary, parseProject, serializeProject, createProject, type WorkspaceIndex } from '@rhizochroma/format';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { StudioController } from './controller';
+import { StudioController, VARIANT_NAME_MAX } from './controller';
 
 const raw = (n = 8, y = 300) => Array.from({ length: n }, (_, i) => ({ x: 100 + i * 40, y, t: i * 12, p: 0.5 }));
 
@@ -585,5 +585,32 @@ describe('StudioController: 太字・細字の案 (ウェイト変形)', () => {
     c.createWeightVariant('bold');
     expect(c.currentStrokes[0]!.options.weightDelta).toBe(5);
     expect(new StudioController({ presetStorage: new MemoryStorage(), prefsStorage: Object.assign(new MemoryStorage(), {}) }).prefs.weightStep).toBe(3);
+  });
+});
+
+describe('StudioController: 案の名前変更', () => {
+  it('前後の空白を除いて改名する。空は拒否。Undo 履歴には載らない', () => {
+    const { c } = make();
+    c.addGlyphs('あ');
+    c.commitStroke(raw(), 360);
+    const vid = c.currentVariant.id;
+    expect(c.renameVariant(vid, '  清書  ')).toBe(true);
+    expect(c.currentVariant.name).toBe('清書');
+    expect(c.renameVariant(vid, '   ')).toBe(false);
+    expect(c.currentVariant.name).toBe('清書');
+    // 改名は履歴に載らない: Undo は直前の改名ではなく、最後の 1 画を取り消す
+    c.undo();
+    expect(c.currentStrokes).toHaveLength(0);
+    expect(c.currentVariant.name).toBe('清書');
+  });
+
+  it('40 文字 (コードポイント) までに切り詰め、サロゲートペアを割らない', () => {
+    const { c } = make();
+    const vid = c.currentVariant.id;
+    expect(c.renameVariant(vid, '𠮷'.repeat(50))).toBe(true);
+    const name = c.currentVariant.name;
+    expect(Array.from(name)).toHaveLength(VARIANT_NAME_MAX);
+    expect(name).toBe('𠮷'.repeat(VARIANT_NAME_MAX));
+    expect(/[\ud800-\udbff](?![\udc00-\udfff])/.test(name)).toBe(false); // 孤立したハイサロゲートが無い
   });
 });
