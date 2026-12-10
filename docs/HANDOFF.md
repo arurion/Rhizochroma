@@ -135,7 +135,7 @@
 
 ### UI 修正の設計メモ (実機確認の反映)
 - **ゴミ箱の左余白**: 原因は `.trash-row` が `.has-actions` (`padding: 0 2px 0 0`) を持ちつつ、他の行のように内側の `.row-hit` (左パディング付き) を持たないため、左パディングが実質 0 だったこと。`.has-actions.trash-row` に `padding-left: var(--row-pad-x)` と `gap: 12px` を付けた。`--row-pad-x` (16px) を行・見出し・スライダー・ボタン列の左右余白に共通で使い、左端をそろえた。`safe-area-inset-left` は左ペイン自身の `padding-left` に既にあるので、行側では足さない (二重にしない)。
-- **ダイアログの基準サイズ**: 原因は `.modal` (`display: grid`) の列・行が `auto` で、`.sheet` の `width: min(560px, 100%)` の `100%` が「中身で決まるトラック」に対して解決され、件数が少ないと幅も高さも縮んでいたこと。`.modal` に `grid-template-columns/rows: minmax(0, 1fr)` を明示し、`.sheet` は幅 `--sheet-w`・最小高さ `--sheet-min-h` を画面区分で固定 (PC > 1024px: 640px / 560px、タブレット 641–1024px: 560px / 520px、モバイル ≤ 640px: 全幅ボトムシート / 60vh)。中身が多いときだけ `.sheet-body` が内部スクロール。
+- **ダイアログの基準サイズ**: 原因は `.modal` (`display: grid`) の列・行が `auto` で、`.sheet` の `width: min(560px, 100%)` の `100%` が「中身で決まるトラック」に対して解決され、件数が少ないと幅も高さも縮んでいたこと。`.modal` に `grid-template-columns/rows: minmax(0, 1fr)` を明示し、`.sheet` は幅 `--sheet-w`・**高さ `--sheet-h` を画面区分で完全に固定**し (PC > 1024px: 640px × `min(580px, 78dvh)`、タブレット 641–1024px: 560px × `min(560px, 78dvh)`、モバイル ≤ 640px: 全幅ボトムシート × `min(520px, 74dvh)`)、`min-height` / `max-height` による成り行きの伸び縮みは持たない (件数が増えても画面の 9 割まで巨大化しない)。溢れた分は `.sheet-body` が内部スクロール。高さは `vh` を土台に `@supports (height: 1dvh)` で `dvh` へ置き換える (Android Chrome のアドレスバーの出入りに追従)。
 - **案の名前変更**: `panels.ts` の `renameVariant` UI。プロジェクトの名前変更と同じ `.row.is-renaming` の見た目。
 
 ### SPEC / Lean

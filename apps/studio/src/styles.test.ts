@@ -22,19 +22,28 @@ describe('styles.css: ダイアログは件数に依存せず基準サイズを�
     expect(body).toMatch(/grid-template-rows:\s*minmax\(0,\s*1fr\)/);
   });
 
-  it('.sheet は幅と最小高さをトークンで固定し、はみ出しは内部スクロールに回す', () => {
+  it('.sheet は幅と高さをトークンで固定する (min/max-height による成り行きの伸び縮みを持たない)', () => {
     const body = rule('.sheet');
     expect(body).toMatch(/width:\s*min\(var\(--sheet-w\),\s*100%\)/);
-    expect(body).toMatch(/min-height:\s*min\(var\(--sheet-min-h\),\s*100%\)/);
-    expect(body).toMatch(/max-height:/);
-    expect(rule('.sheet-body')).toMatch(/overflow:\s*auto/);
+    expect(body).toMatch(/height:\s*min\(var\(--sheet-h\),\s*100%\)/);
+    expect(body).not.toMatch(/min-height|max-height/);
+    expect(css).not.toMatch(/--sheet-min-h/);
+    expect(css).not.toMatch(/\.sheet\s*\{[^}]*max-height/); // モバイル用の上書きにも無い
+    expect(rule('.sheet-body')).toMatch(/overflow:\s*auto/); // 溢れた分は内部スクロール
     expect(rule('.sheet-body')).toMatch(/min-height:\s*0/);
   });
 
-  it('PC / タブレット / モバイルで基準サイズが定義されている', () => {
-    expect(css).toMatch(/:root\s*\{[^}]*--sheet-w:\s*560px/); // タブレット (既定)
-    expect(css).toMatch(/@media \(min-width: 1025px\)\s*\{\s*:root\s*\{[^}]*--sheet-w:\s*640px/); // PC
-    expect(css).toMatch(/@media \(max-width: 640px\)\s*\{\s*:root\s*\{[^}]*--sheet-min-h:/); // モバイル
+  it('PC / タブレット / モバイルで固定の幅と高さが定義されている (vh を土台に、dvh が使えれば置き換える)', () => {
+    expect(css).toMatch(/:root\s*\{[^}]*--sheet-w:\s*560px[^}]*--sheet-h:\s*min\(560px,\s*78vh\)/); // タブレット (既定)
+    expect(css).toMatch(/@media \(min-width: 1025px\)\s*\{\s*:root\s*\{[^}]*--sheet-w:\s*640px;\s*--sheet-h:\s*min\(580px,\s*78vh\)/); // PC
+    expect(css).toMatch(/@media \(max-width: 640px\)\s*\{\s*:root\s*\{\s*--sheet-h:\s*min\(520px,\s*74vh\)/); // モバイル
+    const supports = /@supports \(height: 1dvh\)\s*\{([\s\S]*?)\n\}/.exec(css);
+    expect(supports).not.toBeNull();
+    expect(supports![1]).toMatch(/--sheet-h:\s*min\(560px,\s*78dvh\)/);
+    expect(supports![1]).toMatch(/min-width: 1025px[^}]*--sheet-h:\s*min\(580px,\s*78dvh\)/);
+    expect(supports![1]).toMatch(/max-width: 640px[^}]*--sheet-h:\s*min\(520px,\s*74dvh\)/);
+    // dvh の置き換えは vh の宣言より後ろにある (後勝ちで上書きされる)
+    expect(css.indexOf('@supports (height: 1dvh)')).toBeGreaterThan(css.indexOf('max-width: 640px) {\n  :root { --sheet-h'));
   });
 });
 
