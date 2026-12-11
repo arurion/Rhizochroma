@@ -314,7 +314,7 @@ describe('スキーマ: 旧形式の自動移行と検証', () => {
     const r = validateProject(legacyOf(store.project));
     expect(r.ok).toBe(true);
     if (!r.ok) return;
-    expect(r.value.formatVersion).toBe('1.0.0'); // 入力の版は保つ (保存時に 1.1.0 へ)
+    expect(r.value.formatVersion).toBe(FORMAT_VERSION); // 旧い版 (1.0.0) は現在の版 (1.2.0) へ繰り上げる
     for (const k of ['.notdef', a, b]) {
       const c = r.value.canvases[k]!;
       expect(c.variants).toHaveLength(1);

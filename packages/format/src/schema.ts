@@ -10,9 +10,10 @@ import {
   type StrokeOptions,
 } from '@rhizochroma/core';
 import { customPresets, normalizeLibrary, toStoredPreset, type StoredPenPreset } from './presets';
-import { NOTDEF_KEY, glyphNameFor, isValidCanvasKey, labelFor, parseGlyphKey } from './unicode';
+import { NOTDEF_KEY, glyphNameFor, isLigatureSequence, isValidCanvasKey, labelFor, ligaKey, ligatureGlyphName, ligatureLabel, parseGlyphKey, parseLigaKey } from './unicode';
 
-export const FORMAT_VERSION = '1.1.0';
+/** 1.2.0: リガチャー (`Project.ligatures`、専用グリフのキー `liga:…`) を追加。1.0 / 1.1 は自動で移行される。 */
+export const FORMAT_VERSION = '1.2.0';
 
 export type ProjectType = 'font' | 'illustration';
 
@@ -63,6 +64,16 @@ export interface ProjectMetadata {
   descender: number;
 }
 
+/**
+ * 合字の規則 (OpenType `liga` / GSUB LookupType 4): `sequence` (構成文字のコードポイント) → `target` のグリフ。
+ * target は、専用の合字グリフ (`liga:U+0066+U+0069`、キーは sequence から決まる) か、
+ * 既存の Unicode グリフ (例: `U+309F` = ゟ。「より」→「ゟ」)。
+ */
+export interface LigatureRule {
+  sequence: number[];
+  target: string;
+}
+
 export interface Project {
   formatVersion: string;
   projectType: ProjectType;
@@ -73,6 +84,8 @@ export interface Project {
   nextVariantId: number;
   /** 持ち運び用のカスタムペンプリセット (標準 4 種は含めない)。ストロークは options を自己完結で持つので描画には不要。 */
   penPresets?: StoredPenPreset[];
+  /** 合字の規則 (無ければ空)。順序は意味を持たない (書き出し時に最長一致順へ並べ替える) */
+  ligatures?: LigatureRule[];
   canvases: Record<string, Canvas>;
 }
 
@@ -235,6 +248,19 @@ function parseOutline(v: unknown): PathCommand[] | null {
   return out;
 }
 
+/** 1.x.y の比較用 (major は常に 1 なので minor, patch だけ) */
+function versionTuple(v: string): [number, number] {
+  const m = /^1\.(\d+)\.(\d+)$/.exec(v);
+  return m ? [Number(m[1]), Number(m[2])] : [0, 0];
+}
+
+/** 古い形式 (1.0.x / 1.1.x) は、現在の形式のバージョンへ繰り上げる (内容は上の検証で移行済み)。新しいバージョンはそのまま保つ。 */
+function migratedVersion(given: string): string {
+  const [a1, a2] = versionTuple(given);
+  const [b1, b2] = versionTuple(FORMAT_VERSION);
+  return a1 > b1 || (a1 === b1 && a2 >= b2) ? given : FORMAT_VERSION;
+}
+
 /**
  * `.rhizo.json` の検証と正規化。構造の誤りは errors、補正できるものは warnings。
  * - 正規キー (U+XXXX / .notdef) と canvas.unicode の整合、サロゲート領域の拒否
@@ -325,7 +351,8 @@ export function validateProject(input: unknown): ValidationResult<Project> {
       errors.push(`${cpath}: must be an object`);
       continue;
     }
-    const cp = key === NOTDEF_KEY ? null : parseGlyphKey(key);
+    const ligaSeq = parseLigaKey(key);
+    const cp = key === NOTDEF_KEY || ligaSeq ? null : parseGlyphKey(key);
     if (c.unicode !== cp) errors.push(`${cpath}.unicode: must be ${cp === null ? 'null' : cp} for key ${key}`);
     if (c.advanceWidth !== undefined && (!isNum(c.advanceWidth) || c.advanceWidth < 0)) {
       errors.push(`${cpath}.advanceWidth: must be a non-negative number`);
@@ -365,9 +392,9 @@ export function validateProject(input: unknown): ValidationResult<Project> {
       continue;
     }
     const canvas: Canvas = {
-      glyphName: typeof c.glyphName === 'string' && c.glyphName !== '' ? c.glyphName : cp === null ? '.notdef' : glyphNameFor(cp),
+      glyphName: typeof c.glyphName === 'string' && c.glyphName !== '' ? c.glyphName : ligaSeq ? ligatureGlyphName(ligaSeq) : cp === null ? '.notdef' : glyphNameFor(cp),
       unicode: cp,
-      label: typeof c.label === 'string' ? c.label : cp === null ? '未定義 (.notdef)' : labelFor(cp),
+      label: typeof c.label === 'string' ? c.label : ligaSeq ? ligatureLabel(ligaSeq) : cp === null ? '未定義 (.notdef)' : labelFor(cp),
       advanceWidth: isNum(c.advanceWidth) ? c.advanceWidth : 1000,
       deletedAt: key !== NOTDEF_KEY && isNum(c.deletedAt) ? c.deletedAt : null,
       activeVariantId: isNum(c.activeVariantId) ? c.activeVariantId : -1,
@@ -402,6 +429,43 @@ export function validateProject(input: unknown): ValidationResult<Project> {
     }
   }
 
+  // 合字の規則。不正なもの・対象のグリフが無いものは捨て、専用グリフがあるのに規則が無いときは補う
+  const ligatures: LigatureRule[] = [];
+  const seenSeq = new Set<string>();
+  if (input.ligatures !== undefined && !Array.isArray(input.ligatures)) warnings.push('ligatures: must be an array; dropped');
+  (Array.isArray(input.ligatures) ? (input.ligatures as unknown[]) : []).forEach((r, i) => {
+    const lpath = `ligatures[${i}]`;
+    if (!isObj(r) || !isLigatureSequence(r.sequence) || typeof r.target !== 'string') {
+      warnings.push(`${lpath}: invalid (sequence must be 2-8 Unicode scalars, target a canvas key); dropped`);
+      return;
+    }
+    const seq = r.sequence;
+    const target = r.target;
+    const own = ligaKey(seq);
+    if (!isValidCanvasKey(target) || target === NOTDEF_KEY || (parseLigaKey(target) !== null && target !== own)) {
+      warnings.push(`${lpath}: invalid target ${JSON.stringify(target)}; dropped`);
+      return;
+    }
+    if (!(target in canvases)) {
+      warnings.push(`${lpath}: target glyph ${JSON.stringify(target)} does not exist; dropped`);
+      return;
+    }
+    if (seenSeq.has(own)) {
+      warnings.push(`${lpath}: duplicate sequence; dropped`);
+      return;
+    }
+    seenSeq.add(own);
+    ligatures.push({ sequence: [...seq], target });
+  });
+  for (const key of Object.keys(canvases)) {
+    const seq = parseLigaKey(key);
+    if (seq && !seenSeq.has(key)) {
+      seenSeq.add(key);
+      ligatures.push({ sequence: seq, target: key });
+      warnings.push(`ligatures: rule for ${JSON.stringify(key)} was missing and has been added`);
+    }
+  }
+
   const givenNext = input.nextStrokeId;
   let nextStrokeId: number;
   if (isNum(givenNext) && Number.isInteger(givenNext) && givenNext > maxId) {
@@ -412,7 +476,7 @@ export function validateProject(input: unknown): ValidationResult<Project> {
   }
 
   const project: Project = {
-    formatVersion: input.formatVersion as string,
+    formatVersion: migratedVersion(input.formatVersion as string),
     projectType: input.projectType as ProjectType,
     metadata: {
       title: md.title as string,
@@ -426,6 +490,7 @@ export function validateProject(input: unknown): ValidationResult<Project> {
     nextVariantId,
     canvases,
   };
+  if (ligatures.length > 0) project.ligatures = ligatures;
   if (input.penPresets !== undefined) {
     const customs = customPresets(normalizeLibrary(input.penPresets)).map(toStoredPreset);
     const given = Array.isArray(input.penPresets) ? input.penPresets.length : 0;
