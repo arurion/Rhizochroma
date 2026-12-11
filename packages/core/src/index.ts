@@ -9,3 +9,4 @@ export * from './outline';
 export * from './fitting';
 export * from './pipeline';
 export * from './weightMorph';
+export * from './sketchEdit';

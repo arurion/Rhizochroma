@@ -614,3 +614,103 @@ describe('StudioController: 案の名前変更', () => {
     expect(/[\ud800-\udbff](?![\udc00-\udfff])/.test(name)).toBe(false); // 孤立したハイサロゲートが無い
   });
 });
+
+describe('StudioController: 部分修正 (sketchEdit)', () => {
+  const patchPts = (xs: number[]) => xs.map((x, i) => ({ x, y: 300 - Math.sin((i / (xs.length - 1)) * Math.PI) * 60, t: i * 5, p: 0.5 }));
+  const setup = () => {
+    const { c } = make();
+    c.addGlyphs('あ');
+    c.selectPreset(1); // Velvet
+    const s = c.commitStroke(raw(8), 1000)!;
+    return { c, s };
+  };
+
+  it('対象にして描いた線で一部が置き換わる。画数・ID・書き順は変わらず、選択は保たれる', () => {
+    const { c, s } = setup();
+    expect(c.toggleSketchEdit(s.id)).toBe(true);
+    expect(c.sketchTargetId).toBe(s.id);
+    const before = c.currentStrokes[0]!.rawPoints.length;
+    const r = c.commitStroke(patchPts([180, 240, 300]), 1000);
+    expect(r?.id).toBe(s.id);
+    expect(c.currentStrokes).toHaveLength(1);
+    expect(c.selectedStrokeId).toBe(s.id);
+    const pts = c.currentStrokes[0]!.rawPoints;
+    expect(pts.length).not.toBe(before);
+    expect(pts.every((p) => typeof p.w === 'number')).toBe(true); // 全点に太さが固定される
+    expect(pts.some((p) => p.y < 300)).toBe(true); // 新しい軌跡が入っている
+    expect(c.currentStrokes[0]!.cachedOutline?.length ?? 0).toBeGreaterThan(0);
+  });
+
+  it('1 回だけ有効: 成功したら解除され、次に描いた線は新しい 1 画になる', () => {
+    const { c, s } = setup();
+    c.toggleSketchEdit(s.id);
+    c.commitStroke(patchPts([180, 220, 260, 300]), 1000);
+    expect(c.sketchTargetId).toBeNull();
+    c.commitStroke(raw(6, 500), 1000);
+    expect(c.currentStrokes).toHaveLength(2);
+  });
+
+  it('Undo で元の rawPoints (固定幅なし) に戻り、Redo で修正後に戻る', () => {
+    const { c, s } = setup();
+    const original = JSON.parse(JSON.stringify(c.currentStrokes[0]!.rawPoints));
+    c.toggleSketchEdit(s.id);
+    c.commitStroke(patchPts([180, 220, 260, 300]), 1000);
+    const edited = JSON.parse(JSON.stringify(c.currentStrokes[0]!.rawPoints));
+    expect(c.undo()).toBe(true);
+    expect(c.currentStrokes[0]!.rawPoints).toEqual(original);
+    expect(c.currentStrokes[0]!.rawPoints.some((p) => 'w' in p)).toBe(false);
+    expect(c.redo()).toBe(true);
+    expect(c.currentStrokes[0]!.rawPoints).toEqual(edited);
+  });
+
+  it('もう一度押すと解除。別の画を選ぶ・文字を切り替えると解除される', () => {
+    const { c, s } = setup();
+    const s2 = c.commitStroke(raw(6, 500), 1000)!;
+    c.toggleSketchEdit(s.id);
+    expect(c.toggleSketchEdit(s.id)).toBe(false);
+    expect(c.sketchTargetId).toBeNull();
+    c.toggleSketchEdit(s.id);
+    c.selectStroke(s2.id);
+    expect(c.sketchTargetId).toBeNull();
+    c.selectStroke(s.id); // 選び直しても、勝手に再開しない
+    expect(c.sketchTargetId).toBeNull();
+    c.toggleSketchEdit(s.id);
+    c.addGlyphs('い');
+    expect(c.sketchTargetId).toBeNull();
+    expect(c.toggleSketchEdit(9999)).toBe(false);
+  });
+
+  it('修正できない線 (始点と終点が同じ位置) は何も変えず、sketchFailed を通知して解除する', () => {
+    const { c, s } = setup();
+    const reasons: string[] = [];
+    c.subscribe((r) => reasons.push(r));
+    const before = JSON.parse(JSON.stringify(c.currentStrokes[0]!.rawPoints));
+    c.toggleSketchEdit(s.id);
+    expect(c.commitStroke([{ x: 200, y: 300, t: 0 }, { x: 200, y: 330, t: 9 }], 1000)).toBeNull();
+    expect(reasons).toContain('sketchFailed');
+    expect(c.currentStrokes[0]!.rawPoints).toEqual(before);
+    expect(c.sketchTargetId).toBeNull();
+    expect(c.currentStrokes).toHaveLength(1);
+    expect(c.canUndo).toBe(true); // 履歴に載っていない (最初の 1 画の取り消しは残る)
+  });
+
+  it('今のペンを適用 (applyPenToStroke) すると固定された幅は外れ、新しいペンで計算し直す', () => {
+    const { c, s } = setup();
+    c.toggleSketchEdit(s.id);
+    c.commitStroke(patchPts([180, 220, 260, 300]), 1000);
+    expect(c.currentStrokes[0]!.rawPoints.every((p) => 'w' in p)).toBe(true);
+    c.applyPenToStroke(s.id);
+    expect(c.currentStrokes[0]!.rawPoints.some((p) => 'w' in p)).toBe(false);
+    expect(c.undo()).toBe(true); // 固定を外したことも Undo できる
+    expect(c.currentStrokes[0]!.rawPoints.every((p) => 'w' in p)).toBe(true);
+  });
+
+  it('太字の案: 固定幅のストロークにも weightDelta が足される', () => {
+    const { c, s } = setup();
+    c.toggleSketchEdit(s.id);
+    c.commitStroke(patchPts([180, 220, 260, 300]), 1000);
+    c.createWeightVariant('bold');
+    expect(c.currentStrokes[0]!.options.weightDelta).toBe(3);
+    expect(c.currentStrokes[0]!.rawPoints.every((p) => 'w' in p)).toBe(true);
+  });
+});
