@@ -3,11 +3,13 @@ import {
   MAX_WIDTH_PX,
   MIN_WIDTH_PX,
   clamp,
+  bendRaw,
   hasPinnedWidths,
   morphWeightOptions,
   resolveDynamics,
   sanitizeSmoothing,
   sketchEdit,
+  translateRaw,
   type DynamicsParams,
   type PenModel,
   type RawPoint,
@@ -110,6 +112,10 @@ export class StudioController {
   #selected: number | null = null;
   /** 部分修正の対象 (次に描いた線で一部を描き直す)。選択中のストロークと一致している間だけ有効 */
   #sketchTarget: number | null = null;
+  /** 形を整えるモードの対象 (点をドラッグで曲げる・線をドラッグで動かす)。選択中のストロークと一致している間だけ有効 */
+  #pathEdit: number | null = null;
+  /** 直前の矢印キーでの微調整 (連続した微調整を 1 回の Undo にまとめるため) */
+  #nudge: { id: number; key: string; at: number; dx: number; dy: number; project: unknown } | null = null;
   #saveState: SaveState = 'idle';
   #savedAt: number | null = null;
   #autosaver: Autosaver | null = null;
@@ -268,6 +274,7 @@ export class StudioController {
     this.#hover = null;
     this.#selected = null;
     this.#sketchTarget = null;
+    this.#pathEdit = null;
     this.#emit('glyph');
     return true;
   }
@@ -437,6 +444,60 @@ export class StudioController {
   get sketchTargetId(): number | null {
     return this.#sketchTarget !== null && this.#sketchTarget === this.#selected ? this.#sketchTarget : null;
   }
+  /** 形を整えるモードの対象のストロークの ID (無ければ null)。選択を変えると解除される。 */
+  get pathEditTargetId(): number | null {
+    return this.#pathEdit !== null && this.#pathEdit === this.#selected ? this.#pathEdit : null;
+  }
+  /** 形を整えるモードの入／切。入るとそのストロークが選択され、部分修正の待ちは解除される。 */
+  togglePathEdit(id: number): boolean {
+    if (!this.currentStrokes.some((s) => s.id === id)) return false;
+    if (this.pathEditTargetId === id) {
+      this.#pathEdit = null;
+    } else {
+      this.#selected = id;
+      this.#pathEdit = id;
+      this.#sketchTarget = null;
+    }
+    this.#nudge = null;
+    this.#emit('pathedit');
+    return this.#pathEdit !== null;
+  }
+  /** ストローク全体を (dx, dy) [EM] だけ動かす。太さ・抜き・時刻は変えない。1 回の Undo で戻る。 */
+  translateStroke(id: number, dx: number, dy: number): boolean {
+    const s = this.currentStrokes.find((x) => x.id === id);
+    if (!s || !Number.isFinite(dx) || !Number.isFinite(dy) || (dx === 0 && dy === 0)) return false;
+    this.#nudge = null;
+    return this.#store.updateStroke(this.#key, id, { rawPoints: translateRaw(s.rawPoints, dx, dy) });
+  }
+  /**
+   * 矢印キーなどでの微調整。直前も同じ画の微調整で、そのあいだに他の変更が無く、`windowMs` 以内なら、
+   * 1 回の Undo にまとめる (押すたびに履歴が増えない)。
+   */
+  nudgeStroke(id: number, dx: number, dy: number, now: number = Date.now(), windowMs = 800): boolean {
+    if (!Number.isFinite(dx) || !Number.isFinite(dy) || (dx === 0 && dy === 0)) return false;
+    if (!this.currentStrokes.some((x) => x.id === id)) return false;
+    const last = this.#nudge;
+    let tx = dx;
+    let ty = dy;
+    if (last && last.id === id && last.key === this.#key && now - last.at <= windowMs && this.#store.project === last.project && this.#store.undo(this.#key)) {
+      tx += last.dx;
+      ty += last.dy;
+    }
+    const s = this.currentStrokes.find((x) => x.id === id);
+    if (!s) return false;
+    const ok = this.#store.updateStroke(this.#key, id, { rawPoints: translateRaw(s.rawPoints, tx, ty) });
+    this.#nudge = ok ? { id, key: this.#key, at: now, dx: tx, dy: ty, project: this.#store.project } : null;
+    return ok;
+  }
+  /** 中心線の頂点移動: `index` 番目の生入力点を (dx, dy) [EM] 動かし、前後の点は距離に応じて滑らかに追従させる。太さは編集前のまま。 */
+  bendStroke(id: number, index: number, dx: number, dy: number): boolean {
+    const s = this.currentStrokes.find((x) => x.id === id);
+    if (!s) return false;
+    const raw = bendRaw(s.rawPoints, s.options, index, dx, dy);
+    if (!raw) return false;
+    this.#nudge = null;
+    return this.#store.updateStroke(this.#key, id, { rawPoints: raw });
+  }
   /** 選択中のストロークを部分修正の対象にする (次に描いた 1 本で、その線の一部を描き直す)。もう一度呼ぶと解除する。 */
   toggleSketchEdit(id: number): boolean {
     if (!this.currentStrokes.some((s) => s.id === id)) return false;
@@ -445,6 +506,7 @@ export class StudioController {
     } else {
       this.#selected = id;
       this.#sketchTarget = id;
+      this.#pathEdit = null;
     }
     this.#emit('sketch');
     return this.#sketchTarget !== null;
@@ -517,6 +579,7 @@ export class StudioController {
   }
   selectStroke(id: number | null): void {
     if (this.#sketchTarget !== null && this.#sketchTarget !== id) this.#sketchTarget = null;
+    if (this.#pathEdit !== null && this.#pathEdit !== id) this.#pathEdit = null;
     if (this.#selected === id) return;
     this.#selected = id;
     this.#emit('selection');
@@ -783,7 +846,10 @@ export class StudioController {
     const cur = this.#store.project.canvases[this.#key];
     const ids = new Set((cur ? activeStrokes(cur) : []).map((s) => s.id));
     if (this.#selected !== null && !ids.has(this.#selected)) this.#selected = null;
-    if (this.#selected === null) this.#sketchTarget = null;
+    if (this.#selected === null) {
+      this.#sketchTarget = null;
+      this.#pathEdit = null;
+    }
     if (this.#hover !== null && !ids.has(this.#hover)) this.#hover = null;
     if (emit) this.#emit('selection');
   }

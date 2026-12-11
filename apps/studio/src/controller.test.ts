@@ -1,6 +1,7 @@
 import { DYNAMICS_RANGES } from '@rhizochroma/core';
 import { MemoryStorage, MemoryWorkspaceBackend, PRESET_STORAGE_KEY, loadPresetLibrary, parseProject, serializeProject, createProject, type WorkspaceIndex } from '@rhizochroma/format';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { RawPoint } from '@rhizochroma/core';
 import { StudioController, VARIANT_NAME_MAX } from './controller';
 
 const raw = (n = 8, y = 300) => Array.from({ length: n }, (_, i) => ({ x: 100 + i * 40, y, t: i * 12, p: 0.5 }));
@@ -712,5 +713,117 @@ describe('StudioController: 部分修正 (sketchEdit)', () => {
     c.createWeightVariant('bold');
     expect(c.currentStrokes[0]!.options.weightDelta).toBe(3);
     expect(c.currentStrokes[0]!.rawPoints.every((p) => 'w' in p)).toBe(true);
+  });
+});
+
+describe('StudioController: 形を整える (平行移動・頂点移動)', () => {
+  const setup = () => {
+    const { c } = make();
+    c.addGlyphs('あ');
+    c.selectPreset(1); // Velvet
+    const s = c.commitStroke(raw(8), 1000)!;
+    return { c, s };
+  };
+  const pts = (c: StudioController) => c.currentStrokes[0]!.rawPoints;
+
+  it('togglePathEdit: 入る→選択される / もう一度で解除 / 部分修正とは排他 / 選択を変えると解除', () => {
+    const { c, s } = setup();
+    const s2 = c.commitStroke(raw(6, 500), 1000)!;
+    expect(c.togglePathEdit(s.id)).toBe(true);
+    expect(c.pathEditTargetId).toBe(s.id);
+    expect(c.selectedStrokeId).toBe(s.id);
+    c.toggleSketchEdit(s.id); // 部分修正に切り替えると形を整えるは解除
+    expect(c.pathEditTargetId).toBeNull();
+    expect(c.sketchTargetId).toBe(s.id);
+    c.togglePathEdit(s.id); // 逆も同じ
+    expect(c.sketchTargetId).toBeNull();
+    expect(c.pathEditTargetId).toBe(s.id);
+    expect(c.togglePathEdit(s.id)).toBe(false);
+    c.togglePathEdit(s.id);
+    c.selectStroke(s2.id);
+    expect(c.pathEditTargetId).toBeNull();
+    c.selectStroke(s.id); // 選び直しても勝手に再開しない
+    expect(c.pathEditTargetId).toBeNull();
+    c.togglePathEdit(s.id);
+    c.addGlyphs('い');
+    expect(c.pathEditTargetId).toBeNull();
+    expect(c.togglePathEdit(9999)).toBe(false);
+  });
+
+  it('translateStroke: 全点が動き、太さ・時刻は変わらない。1 回の Undo で戻る', () => {
+    const { c, s } = setup();
+    const before = JSON.parse(JSON.stringify(pts(c))) as RawPoint[];
+    expect(c.translateStroke(s.id, 25, -10)).toBe(true);
+    pts(c).forEach((p, i) => {
+      expect(p.x).toBe(before[i]!.x + 25);
+      expect(p.y).toBe(before[i]!.y - 10);
+      expect(p.t).toBe(before[i]!.t);
+    });
+    expect(c.currentStrokes).toHaveLength(1);
+    expect(c.undo()).toBe(true);
+    expect(pts(c)).toEqual(before);
+    expect(c.redo()).toBe(true);
+    expect(pts(c)[0]!.x).toBe(before[0]!.x + 25);
+  });
+
+  it('translateStroke: 0 移動・非有限・存在しない ID は何もしない (履歴に載せない)', () => {
+    const { c, s } = setup();
+    expect(c.translateStroke(s.id, 0, 0)).toBe(false);
+    expect(c.translateStroke(s.id, Number.NaN, 1)).toBe(false);
+    expect(c.translateStroke(999, 1, 1)).toBe(false);
+    expect(c.undo()).toBe(true); // 最初の 1 画の取り消しだけが履歴にある
+    expect(c.currentStrokes).toHaveLength(0);
+  });
+
+  it('bendStroke: 動かした点は (dx, dy) 動き、太さは編集前のまま固定される。Undo で固定なしの元の形へ', () => {
+    const { c, s } = setup();
+    const before = JSON.parse(JSON.stringify(pts(c))) as RawPoint[];
+    expect(c.bendStroke(s.id, 3, 0, 80)).toBe(true);
+    expect(pts(c)[3]!.y).toBe(before[3]!.y + 80);
+    expect(pts(c).every((p) => typeof p.w === 'number')).toBe(true);
+    expect(pts(c)[2]!.y).toBeGreaterThan(before[2]!.y); // 前後の点も追従
+    expect(c.bendStroke(s.id, 99, 0, 1)).toBe(false);
+    expect(c.undo()).toBe(true);
+    expect(pts(c)).toEqual(before);
+  });
+
+  it('nudgeStroke: 連続した微調整 (800ms 以内) は 1 回の Undo にまとまる。間が空く・他の変更があれば別々', () => {
+    const { c, s } = setup();
+    const before = JSON.parse(JSON.stringify(pts(c))) as RawPoint[];
+    expect(c.nudgeStroke(s.id, 1, 0, 1000)).toBe(true);
+    expect(c.nudgeStroke(s.id, 1, 0, 1300)).toBe(true);
+    expect(c.nudgeStroke(s.id, 0, 10, 1600)).toBe(true);
+    expect(pts(c)[0]!.x).toBe(before[0]!.x + 2);
+    expect(pts(c)[0]!.y).toBe(before[0]!.y + 10);
+    expect(c.undo()).toBe(true); // 3 回の微調整が 1 回で戻る
+    expect(pts(c)).toEqual(before);
+    expect(c.redo()).toBe(true);
+    expect(pts(c)[0]!.x).toBe(before[0]!.x + 2);
+    // 間が空いたら別の履歴
+    c.nudgeStroke(s.id, 1, 0, 10_000);
+    c.nudgeStroke(s.id, 1, 0, 20_000);
+    expect(pts(c)[0]!.x).toBe(before[0]!.x + 4);
+    c.undo();
+    expect(pts(c)[0]!.x).toBe(before[0]!.x + 3);
+  });
+
+  it('nudgeStroke: 間に別の変更 (曲げ・別の画の追加) があれば、まとめずに別の履歴にする', () => {
+    const { c, s } = setup();
+    const orig = JSON.parse(JSON.stringify(pts(c))) as RawPoint[];
+    c.nudgeStroke(s.id, 1, 0, 1000);
+    c.commitStroke(raw(6, 500), 1000); // 別の画を追加
+    c.nudgeStroke(s.id, 1, 0, 1100); // 800ms 以内でも、間に変更があるので別の履歴
+    expect(c.currentStrokes).toHaveLength(2);
+    expect(c.currentStrokes[0]!.rawPoints[0]!.x).toBe(orig[0]!.x + 2);
+    c.undo(); // 2 回目の微調整だけが戻る
+    expect(c.currentStrokes[0]!.rawPoints[0]!.x).toBe(orig[0]!.x + 1);
+    expect(c.currentStrokes).toHaveLength(2);
+  });
+
+  it('nudgeStroke: 0 移動・非有限・存在しない ID は false', () => {
+    const { c, s } = setup();
+    expect(c.nudgeStroke(s.id, 0, 0)).toBe(false);
+    expect(c.nudgeStroke(s.id, Number.NaN, 1)).toBe(false);
+    expect(c.nudgeStroke(999, 1, 1)).toBe(false);
   });
 });

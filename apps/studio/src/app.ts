@@ -120,10 +120,19 @@ export function mountApp(root: HTMLElement, ctrl: StudioController): MountedApp 
     } else if (mod && e.key.toLowerCase() === 'y') {
       e.preventDefault();
       ctrl.redo();
+    } else if (e.key.startsWith('Arrow') && !mod && !e.altKey && ctrl.pathEditTargetId !== null && !projects.isOpen && !settings.isOpen) {
+      // 形を整えるモード: 矢印キーで線全体を微調整 (Shift で 10 倍)。連続した微調整は 1 回の Undo にまとまる
+      const step = e.shiftKey ? 10 : 1;
+      const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
+      const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
+      e.preventDefault();
+      ctrl.nudgeStroke(ctrl.pathEditTargetId, dx, dy);
     } else if (e.key === 'Escape') {
       if (projects.isOpen) projects.close();
       else if (settings.isOpen) settings.close();
       else if (view.playing) view.stopAnimation();
+      else if (ctrl.pathEditTargetId !== null) ctrl.togglePathEdit(ctrl.pathEditTargetId);
+      else if (ctrl.sketchTargetId !== null) ctrl.toggleSketchEdit(ctrl.sketchTargetId);
       else if (drawer) setDrawer(null);
     }
   };
