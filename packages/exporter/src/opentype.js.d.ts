@@ -28,6 +28,15 @@ declare module 'opentype.js' {
     path: Path;
     getBoundingBox(): { x1: number; y1: number; x2: number; y2: number };
   }
+  /** GSUB LookupType 4 (合字): sub = 構成グリフ番号の並び、by = 置換後のグリフ番号 */
+  export interface LigatureSubstitution {
+    sub: number[];
+    by: number;
+  }
+  export class Substitution {
+    add(feature: string, substitution: LigatureSubstitution, script?: string, language?: string): void;
+    getLigatures(feature: string, script?: string, language?: string): LigatureSubstitution[];
+  }
   export interface FontOptions {
     familyName: string;
     styleName: string;
@@ -45,6 +54,10 @@ declare module 'opentype.js' {
     glyphs: { length: number; get(index: number): Glyph };
     charToGlyph(char: string): Glyph;
     toArrayBuffer(): ArrayBuffer;
+    substitution: Substitution;
+    tables: Record<string, unknown>;
+    /** 文字列 → グリフ列 (GSUB の合字を適用する) */
+    stringToGlyphs(text: string, options?: { features?: Record<string, boolean> }): Glyph[];
   }
   export function parse(buffer: ArrayBuffer): Font;
   const opentype: { Path: typeof Path; Glyph: typeof Glyph; Font: typeof Font; parse: typeof parse };

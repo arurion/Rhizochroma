@@ -1,6 +1,20 @@
 /// <reference path="./opentype.js.d.ts" />
 import type { PathCommand } from '@rhizochroma/core';
-import { NOTDEF_KEY, activeStrokes, glyphNameFor, isUnicodeScalar, parseGlyphKey, type Canvas, type Project } from '@rhizochroma/format';
+import {
+  NOTDEF_KEY,
+  activeStrokes,
+  glyphKey,
+  glyphNameFor,
+  isLigatureSequence,
+  isUnicodeScalar,
+  ligaKey,
+  ligatureGlyphName,
+  parseGlyphKey,
+  parseLigaKey,
+  type Canvas,
+  type LigatureRule,
+  type Project,
+} from '@rhizochroma/format';
 import * as otNamespace from 'opentype.js';
 import { hintCommands, type HintCommand, type HintOptions } from './hinting';
 import { strokeOutline } from './svg';
@@ -137,6 +151,28 @@ export interface FontBuildOptions {
    * 未指定・`false` のときは出力を一切変えない。`.notdef` の標準の枠は対象外 (すでに整数座標)。
    */
   hinting?: boolean | HintOptions;
+  /** 合字 (`liga`) を有効にするスクリプトタグ。既定は DFLT / latn / kana / hani */
+  ligatureScripts?: string[];
+}
+
+/** 合字 (`liga`) を有効にするスクリプトの既定 (どの言語のテキストでも合字が効くように) */
+export const DEFAULT_LIGATURE_SCRIPTS = ['DFLT', 'latn', 'kana', 'hani'];
+
+/** 書き出した合字の規則 (GSUB LookupType 4 の 1 件) */
+export interface BuiltLigature {
+  sequence: number[];
+  /** 置換先のキャンバスのキー (専用グリフ `liga:…` か、既存の `U+XXXX`) */
+  target: string;
+  /** 構成グリフ・置換先グリフの番号 */
+  componentGlyphs: number[];
+  glyph: number;
+}
+
+/** 書き出しで気づいた問題 (規則を書き出せなかった理由など)。UI でそのまま表示できる文言を持つ。 */
+export interface BuildWarning {
+  code: 'ligature-component-missing' | 'ligature-target-missing';
+  sequence: number[];
+  message: string;
 }
 
 export interface BuiltFont {
@@ -145,6 +181,10 @@ export interface BuiltFont {
   codePoints: number[];
   /** 含めなかったキャンバスとその理由 */
   skipped: { key: string; reason: 'no-strokes' | 'invalid-key' | 'trashed' }[];
+  /** 書き出した合字の規則 (最長一致の順) */
+  ligatures: BuiltLigature[];
+  /** 書き出せなかった合字の規則など */
+  warnings: BuildWarning[];
 }
 
 /**
@@ -154,6 +194,13 @@ export interface BuiltFont {
  * - 文字は Unicode スカラ値の昇順。非 BMP (U+10000 以降) があれば opentype.js が cmap format 12 を出力する。
  * - グリフ名が不正・重複する場合は `uniXXXX` / `uXXXXX` に置き換える。
  */
+/** 規則の並び: 構成文字の数が多い順 (最長一致)、同数は構成文字のコードポイント順 */
+function byLongestMatch(a: LigatureRule, b: LigatureRule): number {
+  if (a.sequence.length !== b.sequence.length) return b.sequence.length - a.sequence.length;
+  for (let i = 0; i < a.sequence.length; i++) if (a.sequence[i] !== b.sequence[i]) return a.sequence[i]! - b.sequence[i]!;
+  return 0;
+}
+
 export function buildFont(project: Project, opts: FontBuildOptions = {}): BuiltFont {
   const m = metricsOf(project);
   const scale = m.unitsPerEm / 1000;
@@ -172,8 +219,17 @@ export function buildFont(project: Project, opts: FontBuildOptions = {}): BuiltF
   );
 
   const entries: { cp: number; canvas: Canvas }[] = [];
+  const ligaEntries: { key: string; seq: number[]; canvas: Canvas }[] = [];
   for (const [key, canvas] of Object.entries(project.canvases)) {
     if (key === NOTDEF_KEY) continue;
+    const seq = parseLigaKey(key);
+    if (seq) {
+      // 合字の専用グリフ (unicode を持たない。cmap には入れず、GSUB の置換先になる)
+      if (canvas.deletedAt !== null) skipped.push({ key, reason: 'trashed' });
+      else if (!opts.includeEmpty && !hasVisibleStrokes(canvas)) skipped.push({ key, reason: 'no-strokes' });
+      else ligaEntries.push({ key, seq, canvas });
+      continue;
+    }
     const cp = parseGlyphKey(key);
     if (cp === null || !isUnicodeScalar(cp)) {
       skipped.push({ key, reason: 'invalid-key' });
@@ -193,10 +249,12 @@ export function buildFont(project: Project, opts: FontBuildOptions = {}): BuiltF
 
   const used = new Set<string>(['.notdef']);
   const codePoints: number[] = [];
+  const indexByKey = new Map<string, number>(); // キャンバスのキー → グリフ番号 (GSUB で使う)
   for (const { cp, canvas } of entries) {
     let name = canvas.glyphName;
     if (!VALID_GLYPH_NAME.test(name) || used.has(name)) name = glyphNameFor(cp);
     used.add(name);
+    indexByKey.set(glyphKey(cp), glyphs.length);
     glyphs.push(
       new ot.Glyph({
         name,
@@ -208,6 +266,15 @@ export function buildFont(project: Project, opts: FontBuildOptions = {}): BuiltF
     codePoints.push(cp);
   }
 
+  ligaEntries.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  for (const { key, seq, canvas } of ligaEntries) {
+    let name = canvas.glyphName;
+    if (!VALID_GLYPH_NAME.test(name) || used.has(name)) name = ligatureGlyphName(seq);
+    used.add(name);
+    indexByKey.set(key, glyphs.length);
+    glyphs.push(new ot.Glyph({ name, advanceWidth: Math.round(canvas.advanceWidth * scale), path: canvasToFontPath(canvas, m, hint) }));
+  }
+
   const font = new ot.Font({
     familyName: opts.familyName ?? (project.metadata.title.trim() || 'Rhizochroma Font'),
     styleName: opts.styleName ?? 'Regular',
@@ -216,7 +283,31 @@ export function buildFont(project: Project, opts: FontBuildOptions = {}): BuiltF
     descender: m.descender,
     glyphs,
   });
-  return { font, codePoints, skipped };
+
+  // 合字 (GSUB LookupType 4)。規則 = プロジェクトの ligatures + 規則の無い専用グリフ (保険)
+  const rules = new Map<string, LigatureRule>();
+  for (const r of project.ligatures ?? []) if (isLigatureSequence(r.sequence)) rules.set(ligaKey(r.sequence), r);
+  for (const { key, seq } of ligaEntries) if (!rules.has(key)) rules.set(key, { sequence: seq, target: key });
+  const ligatures: BuiltLigature[] = [];
+  const warnings: BuildWarning[] = [];
+  const label = (seq: readonly number[]): string => String.fromCodePoint(...seq);
+  // 最長一致: 同じ先頭の文字から始まる合字は、長いものを先に登録する (先に一致したものが使われるため)
+  for (const r of [...rules.values()].sort(byLongestMatch)) {
+    const comps = r.sequence.map((cp) => indexByKey.get(glyphKey(cp)));
+    const missing = r.sequence.filter((_, i) => comps[i] === undefined);
+    if (missing.length > 0) {
+      warnings.push({ code: 'ligature-component-missing', sequence: r.sequence, message: `合字「${label(r.sequence)}」は書き出せません: 構成文字「${label(missing)}」のグリフがありません (未作成、または何も描かれていません)` });
+      continue;
+    }
+    const by = indexByKey.get(r.target);
+    if (by === undefined) {
+      warnings.push({ code: 'ligature-target-missing', sequence: r.sequence, message: `合字「${label(r.sequence)}」は書き出せません: 置換先のグリフ (${r.target}) がありません (未作成、または何も描かれていません)` });
+      continue;
+    }
+    ligatures.push({ sequence: [...r.sequence], target: r.target, componentGlyphs: comps as number[], glyph: by });
+  }
+  for (const l of ligatures) for (const script of opts.ligatureScripts ?? DEFAULT_LIGATURE_SCRIPTS) font.substitution.add('liga', { sub: l.componentGlyphs, by: l.glyph }, script);
+  return { font, codePoints, skipped, ligatures, warnings };
 }
 
 /** .otf (OpenType) のバイト列。 */

@@ -842,3 +842,39 @@ describe('StudioController: 形を整える (平行移動・頂点移動)', () =
     expect(c.nudgeStroke(999, 1, 1)).toBe(false);
   });
 });
+
+describe('StudioController: 書き出しの合字', () => {
+  it('合字の規則を書き出し、書き出せない規則 (構成文字のグリフが無い) は警告で伝える', () => {
+    const { c } = make();
+    c.addGlyphs('よ');
+    c.commitStroke(raw(), 360);
+    const json = JSON.parse(c.projectJson(false)) as { canvases: Record<string, unknown>; ligatures?: unknown[] };
+    // 専用グリフ「より」(り は未作成) と、構成文字がそろった「よよ」
+    const yo = json.canvases['U+3088'] as Record<string, unknown>;
+    const liga = (seq: number[], name: string, label: string) => ({ ...JSON.parse(JSON.stringify(yo)), glyphName: name, unicode: null, label });
+    json.canvases['liga:U+3088+U+308A'] = liga([0x3088, 0x308a], 'uni3088_uni308A', 'より');
+    json.canvases['liga:U+3088+U+3088'] = liga([0x3088, 0x3088], 'uni3088_uni3088', 'よよ');
+    json.ligatures = [
+      { sequence: [0x3088, 0x308a], target: 'liga:U+3088+U+308A' },
+      { sequence: [0x3088, 0x3088], target: 'liga:U+3088+U+3088' },
+    ];
+    // 読み込み時、ストローク ID の重複を避けるため複製したストロークの ID を振り直す
+    let id = 1000;
+    for (const k of ['liga:U+3088+U+308A', 'liga:U+3088+U+3088']) for (const v of (json.canvases[k] as { variants: { strokes: { id: number }[] }[] }).variants) for (const s of v.strokes) s.id = id++;
+    expect(c.importProject(JSON.stringify(json)).ok).toBe(true);
+    const out = c.exportOtf();
+    expect(out.ligatureCount).toBe(1);
+    expect(out.warnings).toHaveLength(1);
+    expect(out.warnings[0]).toContain('「り」');
+    expect(out.buffer.byteLength).toBeGreaterThan(0);
+  });
+
+  it('合字が無ければ、ligatureCount は 0 で警告も無い', () => {
+    const { c } = make();
+    c.addGlyphs('あ');
+    c.commitStroke(raw(), 360);
+    const out = c.exportOtf();
+    expect(out.ligatureCount).toBe(0);
+    expect(out.warnings).toEqual([]);
+  });
+});
