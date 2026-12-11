@@ -60,6 +60,9 @@ function chordLengthParameterize(pts: readonly Point[], first: number, last: num
   return u.map((x) => x / total);
 }
 
+/** 制御点ハンドルの長さの上限 (弦長に対する倍率)。なめらかな曲線でも 1 を大きく超えることは稀 */
+const MAX_HANDLE_RATIO = 2;
+
 function generateBezier(
   pts: readonly Point[],
   first: number,
@@ -98,7 +101,11 @@ function generateBezier(
   const alphaR = Math.abs(detC) < 1e-12 ? 0 : detCX / detC;
   const segLength = dist(p3, p0);
   const eps = 1e-6 * segLength;
-  if (alphaL < eps || alphaR < eps) {
+  // 急な折り返し・微小な弦長では連立方程式がほぼ特異になり、解 (ハンドル長) が発散して、制御点が画面外まで
+  // 吹っ飛ぶことがある (誤差のチェックは標本点でしか測らないのですり抜ける)。非有限・負・弦長の
+  // MAX_HANDLE_RATIO 倍を超える解は棄却し、Wu/Barsky の弦長/3 に落とす (誤差が大きければ呼び出し側が分割する)。
+  const maxHandle = segLength * MAX_HANDLE_RATIO;
+  if (!Number.isFinite(alphaL) || !Number.isFinite(alphaR) || alphaL < eps || alphaR < eps || alphaL > maxHandle || alphaR > maxHandle) {
     const d = segLength / 3;
     return [p0, add(p0, mul(t1, d)), add(p3, mul(t2, d)), p3];
   }

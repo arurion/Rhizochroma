@@ -406,10 +406,11 @@ describe('Studio (スモーク: 実際にマウントして操作する)', () =>
     expect(ctrl.sketchTargetId).not.toBeNull();
     expect(q('.stroke-row').classList.contains('is-sketching')).toBe(true);
     expect(btn(q('.stroke-row'), '部分修正: 次に描く線でこの画の一部を描き直す').getAttribute('aria-pressed')).toBe('true');
-    const nPoints = ctrl.currentStrokes[0]!.rawPoints.length;
     stroke(stage, 2, 'mouse', 215); // 元の線 (y=200..230) の近くをなぞる
     expect(ctrl.currentStrokes).toHaveLength(1); // 新しい画にはならない
-    expect(ctrl.currentStrokes[0]!.rawPoints.length).not.toBe(nPoints);
+    const edited = ctrl.currentStrokes[0]!.rawPoints;
+    expect(edited.every((p) => typeof p.w === 'number')).toBe(true); // 修正されると全点に太さが固定される
+    expect(edited.slice(1).every((p, i) => Math.hypot(p.x - edited[i]!.x, p.y - edited[i]!.y) > 0.04)).toBe(true); // 重複点が無い
     expect(ctrl.sketchTargetId).toBeNull();
     expect(q('.stroke-row').classList.contains('is-sketching')).toBe(false);
   });
@@ -493,6 +494,19 @@ describe('Studio (スモーク: 実際にマウントして操作する)', () =>
       stroke(stage, 9, 'mouse', 400);
       expect(ctrl.currentStrokes).toHaveLength(2);
     });
+  });
+
+  it('部分修正が失敗したとき、理由 (離れすぎ) がトーストに出る', () => {
+    ctrl.addGlyphs('あ');
+    const stage = fixLayout();
+    stroke(stage);
+    const row = q<HTMLElement>('.stroke-row');
+    row.querySelector<HTMLButtonElement>('.row-hit')!.click();
+    btn(row, '部分修正: 次に描く線でこの画の一部を描き直す').click();
+    stroke(stage, 2, 'mouse', 480); // 元の線 (y=200..230) から約 250px 下を描く → 離れすぎ
+    expect(ctrl.sketchFailureReason).toBe('too-far');
+    expect(document.body.textContent).toContain('元の線から離れすぎています');
+    expect(ctrl.currentStrokes).toHaveLength(1);
   });
 
   it('文字をゴミ箱へ → 左のゴミ箱に出て、復元で戻る。完全削除は確認を出し、キャンセルなら消えない', () => {
