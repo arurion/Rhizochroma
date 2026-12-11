@@ -22,13 +22,20 @@ interface Drawing {
   options: StrokeOptions;
 }
 
-/** 形を整えるモードのドラッグ: 点をつかんで曲げる ('bend') / 線をつかんで動かす ('move') */
+/** つまみ (代表点) をつかめる半径 [画面上の px]。タッチで掴みやすいよう広め */
+const NODE_HIT_PX = 24;
+
+/** 形を整えるモードのドラッグ: 点を曲げる ('bend') / 線全体を動かす ('move')。つまみ・線をつかむ場合と、余白からの相対ドラッグ (relative) がある */
 interface EditDrag {
   id: number;
   pointerId: number;
   kind: 'bend' | 'move';
   /** 曲げる点の生入力点の添字 */
   index: number;
+  /** 押した位置にあったつまみの添字 (無ければ -1)。ただのタップで選択に使う */
+  node: number;
+  /** 余白から始めた相対ドラッグ (指が文字を隠さない)。押した位置ではなく、動かした量だけを使う */
+  relative: boolean;
   start: { x: number; y: number };
   dx: number;
   dy: number;
@@ -56,6 +63,10 @@ export class CanvasView {
   #view: ViewState = { ...INITIAL_VIEW };
   #drawing: Drawing | null = null;
   #editDrag: EditDrag | null = null;
+  /** 形を整えるモードで選択している頂点 (つまみをタップ/ドラッグすると選ぶ)。余白のドラッグはこの頂点 (無ければ線全体) を動かす */
+  #selNode: { id: number; index: number } | null = null;
+  /** つまみの位置 (生入力点の添字) はストロークごとに固定する。編集で弧長が変わっても、つまみが入れ替わらないように */
+  #handleCache: { id: number; len: number; idx: number[] } | null = null;
   #raf = 0;
   #renderQueued = false;
   #previewQueued = false;
@@ -136,6 +147,7 @@ export class CanvasView {
     if (reason === 'glyph' || reason === 'project' || reason === 'hover' || reason === 'prefs' || reason === 'pathedit' || reason === 'selection' || reason.startsWith('store:')) {
       if (reason === 'glyph' || reason === 'project') this.stopAnimation();
       if (this.#editDrag && this.#ctrl.pathEditTargetId !== this.#editDrag.id) this.#cancelEditDrag();
+      if (this.#ctrl.pathEditTargetId === null) this.#selNode = null;
       this.requestRender();
     }
   }
@@ -166,45 +178,83 @@ export class CanvasView {
     this.#renderEdit();
   }
 
-  /** 形を整えるモード: 対象の中心線 (点線) と、頂点移動のつまみ (代表点) を重ねる。ドラッグ中は編集後の位置。 */
+  #handleIndices(s: { id: number; rawPoints: readonly RawPoint[] }): number[] {
+    const c = this.#handleCache;
+    if (c && c.id === s.id && c.len === s.rawPoints.length) return c.idx;
+    const idx = pickHandleIndices(s.rawPoints);
+    this.#handleCache = { id: s.id, len: s.rawPoints.length, idx };
+    return idx;
+  }
+
+  /** 選択中の頂点 (対象のストロークで、添字が有効なときだけ) */
+  #validSelNode(s: { id: number; rawPoints: readonly RawPoint[] }): number | null {
+    const n = this.#selNode;
+    return n && n.id === s.id && n.index >= 0 && n.index < s.rawPoints.length ? n.index : null;
+  }
+
+  /** 形を整えるモード: 対象の中心線 (点線) と、頂点移動のつまみ (代表点) を重ねる。ドラッグ中は編集後の位置と、元の形のゴースト。 */
   #renderEdit(): void {
     clear(this.#edit);
     const id = this.#ctrl.pathEditTargetId;
     if (id === null || this.#anim) return;
     const s = this.#ctrl.currentStrokes.find((x) => x.id === id);
     if (!s || s.rawPoints.length < 2) return;
-    const raw = this.#editDrag?.raw ?? s.rawPoints;
+    const drag = this.#editDrag;
+    const raw = drag?.raw ?? s.rawPoints;
     const u = 1000 / (this.#size * this.#view.zoom);
-    this.#edit.append(svgEl('path', { class: 'edit-line', d: raw.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(2)} ${p.y.toFixed(2)}`).join(' '), 'vector-effect': 'non-scaling-stroke' }));
-    for (const i of pickHandleIndices(s.rawPoints)) {
+    const line = (pts: readonly RawPoint[]): string => pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(2)} ${p.y.toFixed(2)}`).join(' ');
+    if (drag) {
+      // 動かす前の形を薄く残して、変化量を見比べやすくする
+      this.#edit.append(svgEl('path', { class: 'edit-ghost', d: pathToSvgD(strokeOutline(s)), 'vector-effect': 'non-scaling-stroke' }));
+      this.#edit.append(svgEl('path', { class: 'edit-ghost-line', d: line(s.rawPoints), 'vector-effect': 'non-scaling-stroke' }));
+    }
+    this.#edit.append(svgEl('path', { class: 'edit-line', d: line(raw), 'vector-effect': 'non-scaling-stroke' }));
+    const sel = this.#validSelNode(s);
+    const shown = new Set(this.#handleIndices(s));
+    if (sel !== null) shown.add(sel);
+    for (const i of shown) {
       const p = raw[i]!;
-      this.#edit.append(svgEl('circle', { class: `edit-node${this.#editDrag?.kind === 'bend' && this.#editDrag.index === i ? ' is-active' : ''}`, cx: p.x, cy: p.y, r: 6 * u }));
+      const active = drag?.kind === 'bend' && drag.index === i;
+      const cls = `edit-node${active ? ' is-active' : ''}${sel === i ? ' is-selected' : ''}`;
+      this.#edit.append(svgEl('circle', { class: cls, cx: p.x, cy: p.y, r: (sel === i ? 8 : 6) * u }));
     }
   }
 
-  /** 形を整えるモードでのポインタ押下。点をつかめば曲げ、線をつかめば移動。それ以外は何もしない。 */
+  /**
+   * 形を整えるモードでのポインタ押下。つまみ (代表点) をつかめば曲げ、線をつかめば移動。
+   * どちらでもない余白からは相対ドラッグ: 選択中の頂点があればそれを、無ければ線全体を、動かした量だけ動かす
+   * (指が文字を隠さない)。余白を押しても、別のつまみが勝手に選ばれることはない。
+   */
   #beginEdit(e: PointerEvent, id: number): void {
     const s = this.#ctrl.currentStrokes.find((x) => x.id === id);
     if (!s || s.rawPoints.length < 2) return;
     const pos = this.#toEm(e);
     const u = 1000 / (this.#size * this.#view.zoom);
-    let index = -1;
-    let best = 18 * u; // つまみをつかめる半径 (画面上で一定)
-    for (const i of pickHandleIndices(s.rawPoints)) {
+    let node = -1;
+    let best = NODE_HIT_PX * u; // つまみをつかめる半径 (画面上で一定)
+    for (const i of this.#handleIndices(s)) {
       const d = Math.hypot(s.rawPoints[i]!.x - pos.x, s.rawPoints[i]!.y - pos.y);
       if (d < best) {
         best = d;
-        index = i;
+        node = i;
       }
     }
     let kind: 'bend' | 'move' = 'bend';
-    if (index < 0) {
+    let index = node;
+    let relative = false;
+    if (node < 0) {
       const halfWidthEm = (s.options.baseWidth * (1000 / s.options.canvasPx)) / 2;
-      if (distanceToPolyline(s.rawPoints, pos) > Math.max(16 * u, halfWidthEm + 8 * u)) return;
-      kind = 'move';
+      if (distanceToPolyline(s.rawPoints, pos) <= Math.max(16 * u, halfWidthEm + 8 * u)) {
+        kind = 'move';
+      } else {
+        relative = true;
+        const sel = this.#validSelNode(s);
+        if (sel !== null) index = sel;
+        else kind = 'move';
+      }
     }
     e.preventDefault();
-    this.#editDrag = { id, pointerId: e.pointerId, kind, index, start: { x: pos.x, y: pos.y }, dx: 0, dy: 0, raw: s.rawPoints };
+    this.#editDrag = { id, pointerId: e.pointerId, kind, index, node, relative, start: { x: pos.x, y: pos.y }, dx: 0, dy: 0, raw: s.rawPoints };
     this.requestRender();
   }
 
@@ -315,6 +365,7 @@ export class CanvasView {
       this.#nav.down(e.pointerId, e.clientX, e.clientY, e.timeStamp);
       if (this.#nav.pointerCount >= 2) {
         this.#cancelDrawing();
+        this.#cancelEditDrag();
         return;
       }
     }
@@ -354,11 +405,18 @@ export class CanvasView {
       this.#updateEditDrag(e);
       this.#editDrag = null;
       this.#layered.renderPreview(null);
-      // 動きが小さすぎるもの (ただのタップ) は何も変えない。1 回のドラッグ = 1 回の Undo
+      // 動きが小さすぎるもの (ただのタップ) は形を変えない。つまみのタップは頂点の選択 (もう一度で解除)、それ以外のタップは選択の解除。
+      // 1 回のドラッグ = 1 回の Undo
       if (Math.hypot(ed.dx, ed.dy) >= 0.5) {
-        if (ed.kind === 'bend') this.#ctrl.bendStroke(ed.id, ed.index, ed.dx, ed.dy);
-        else this.#ctrl.translateStroke(ed.id, ed.dx, ed.dy);
-      } else this.requestRender();
+        if (ed.kind === 'bend') {
+          this.#selNode = { id: ed.id, index: ed.index }; // 曲げた頂点を選択のまま残す (続けて余白から動かせる)
+          this.#ctrl.bendStroke(ed.id, ed.index, ed.dx, ed.dy);
+        } else this.#ctrl.translateStroke(ed.id, ed.dx, ed.dy);
+      } else {
+        const same = ed.node >= 0 && this.#selNode?.id === ed.id && this.#selNode.index === ed.node;
+        this.#selNode = ed.node >= 0 && !same ? { id: ed.id, index: ed.node } : null;
+        this.requestRender();
+      }
     }
     const d = this.#drawing;
     if (d && e.pointerId === d.id) {
