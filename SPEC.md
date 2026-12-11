@@ -264,6 +264,8 @@ Step 5 の `sketchEdit`（A）と同じ「`RawPoint.w` による太さ固定」�
 * **パスの平行移動**: 選択中のストロークの `rawPoints` 全体を `(dx, dy)` だけ動かす（ドラッグ。PC は矢印キーで微調整）。時刻・筆圧・太さ（`w`）・`options` は変えない。
 * **中心線の頂点移動（針金曲げ・ソフト追従）**: 編集モードで中心線の代表点を動かすと、1 点だけがトゲにならないよう、前後の点も距離に応じた滑らかな重み減衰で一緒に追従する。移動で速度が変わって線幅が狂わないよう、**編集前の太さ配列を `RawPoint.w` に固定**してから閉パスを再生成する。
 
+* **実装メモ (Step 5 / PR G)**: `packages/core/src/pathEdit.ts`（`translateRaw` / `bendRaw` ほか）。頂点移動の追従は、弧長距離に対する raised-cosine の重み（半径 = 全長の 30%、最小 60 EM）。移動の前に `pinWidths` で太さを `RawPoint.w` に固定する。操作は 1 回のドラッグ＝1 回の Undo。矢印キーでの微調整は、連続したものを 1 回の Undo にまとめる。
+
 ### 3.3.2 Step 6（計画）: リガチャー（OpenType `liga` / GSUB LookupType 4）作成機能
 Step 5 と §3.3.1 の完了後の拡張フェーズ。複数文字の並びを 1 つのグリフへ置き換える合字を、スタジオ上で描いてフォントへ書き出せるようにする。
 * **書き出し**: `opentype.js` の `font.substitution.add('liga', { sub: [...glyphIndexes], by: glyphIndex })`（GSUB LookupType 4）を使う。`liga` 機能は `DFLT` / `latn` / `kana` / `hani` などのスクリプトで有効化する。

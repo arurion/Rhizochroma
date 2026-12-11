@@ -1,4 +1,4 @@
-import { buildStrokeOutline, type RawPoint, type StrokeOptions } from '@rhizochroma/core';
+import { bendRaw, buildStrokeOutline, distanceToPolyline, pickHandleIndices, translateRaw, type RawPoint, type StrokeOptions } from '@rhizochroma/core';
 import { LayeredCanvas, metricsOf, pathToSvgD, strokeOutline } from '@rhizochroma/exporter';
 import { frameAt, planAnimation, prefixByFraction, type AnimPlan } from './anim';
 import type { StudioController } from './controller';
@@ -22,6 +22,20 @@ interface Drawing {
   options: StrokeOptions;
 }
 
+/** 形を整えるモードのドラッグ: 点をつかんで曲げる ('bend') / 線をつかんで動かす ('move') */
+interface EditDrag {
+  id: number;
+  pointerId: number;
+  kind: 'bend' | 'move';
+  /** 曲げる点の生入力点の添字 */
+  index: number;
+  start: { x: number; y: number };
+  dx: number;
+  dy: number;
+  /** ドラッグ中のプレビュー用の生入力点 (編集後) */
+  raw: RawPoint[];
+}
+
 /**
  * 作業キャンバス。紙 (EM スクエア) は白い静かな面で、光沢・ぼかし・透かしを載せない (SPEC §5.1-1)。
  * 層: ガイド (SVG) < 確定 (canvas) < 描画中 (canvas) < X-Ray (SVG)。パン・ズームは紙全体の CSS transform。
@@ -34,12 +48,14 @@ export class CanvasView {
   readonly #paper: HTMLElement;
   readonly #guides: SVGElement;
   readonly #xray: SVGElement;
+  readonly #edit: SVGElement;
   readonly #fit: HTMLButtonElement;
   readonly #layered: LayeredCanvas;
   readonly #nav: TouchNavigator;
   #size = 320;
   #view: ViewState = { ...INITIAL_VIEW };
   #drawing: Drawing | null = null;
+  #editDrag: EditDrag | null = null;
   #raf = 0;
   #renderQueued = false;
   #previewQueued = false;
@@ -56,7 +72,8 @@ export class CanvasView {
     const preview = h('canvas', { class: 'layer', 'aria-hidden': 'true' });
     this.#guides = svgEl('svg', { viewBox: '0 0 1000 1000', class: 'overlay guides', 'aria-hidden': 'true' });
     this.#xray = svgEl('svg', { viewBox: '0 0 1000 1000', class: 'overlay xray', 'aria-hidden': 'true' });
-    this.#paper = h('div', { class: 'paper' }, this.#guides as unknown as Node, committed, preview, this.#xray as unknown as Node);
+    this.#edit = svgEl('svg', { viewBox: '0 0 1000 1000', class: 'overlay edit', 'aria-hidden': 'true' });
+    this.#paper = h('div', { class: 'paper' }, this.#guides as unknown as Node, committed, preview, this.#xray as unknown as Node, this.#edit as unknown as Node);
     this.#fit = h('button', { class: 'icon-btn fit-btn glass', type: 'button', 'aria-label': '表示位置を戻す', title: '表示位置を戻す', hidden: true }, icon('fit'));
     this.#fit.addEventListener('click', () => this.resetView());
     this.el = h('div', { class: 'stage', role: 'application', 'aria-label': '作業キャンバス' }, this.#paper, this.#fit);
@@ -116,8 +133,9 @@ export class CanvasView {
 
   /** コントローラの通知を受けて再描画する。 */
   onController(reason: string): void {
-    if (reason === 'glyph' || reason === 'project' || reason === 'hover' || reason === 'prefs' || reason.startsWith('store:')) {
+    if (reason === 'glyph' || reason === 'project' || reason === 'hover' || reason === 'prefs' || reason === 'pathedit' || reason === 'selection' || reason.startsWith('store:')) {
       if (reason === 'glyph' || reason === 'project') this.stopAnimation();
+      if (this.#editDrag && this.#ctrl.pathEditTargetId !== this.#editDrag.id) this.#cancelEditDrag();
       this.requestRender();
     }
   }
@@ -139,8 +157,74 @@ export class CanvasView {
   #renderNow(): void {
     this.#renderGuides();
     if (this.#anim) return;
-    this.#layered.renderCommitted(this.#ctrl.currentStrokes, this.#ctrl.hoverStrokeId);
+    const drag = this.#editDrag;
+    const strokes = drag ? this.#ctrl.currentStrokes.filter((s) => s.id !== drag.id) : this.#ctrl.currentStrokes;
+    this.#layered.renderCommitted(strokes, this.#ctrl.hoverStrokeId);
+    const dragged = drag ? this.#ctrl.currentStrokes.find((s) => s.id === drag.id) : undefined;
+    if (drag && dragged) this.#layered.renderPreview(buildStrokeOutline(drag.raw, dragged.options, { final: true }), { fill: dragged.color });
     this.#renderXray();
+    this.#renderEdit();
+  }
+
+  /** 形を整えるモード: 対象の中心線 (点線) と、頂点移動のつまみ (代表点) を重ねる。ドラッグ中は編集後の位置。 */
+  #renderEdit(): void {
+    clear(this.#edit);
+    const id = this.#ctrl.pathEditTargetId;
+    if (id === null || this.#anim) return;
+    const s = this.#ctrl.currentStrokes.find((x) => x.id === id);
+    if (!s || s.rawPoints.length < 2) return;
+    const raw = this.#editDrag?.raw ?? s.rawPoints;
+    const u = 1000 / (this.#size * this.#view.zoom);
+    this.#edit.append(svgEl('path', { class: 'edit-line', d: raw.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(2)} ${p.y.toFixed(2)}`).join(' '), 'vector-effect': 'non-scaling-stroke' }));
+    for (const i of pickHandleIndices(s.rawPoints)) {
+      const p = raw[i]!;
+      this.#edit.append(svgEl('circle', { class: `edit-node${this.#editDrag?.kind === 'bend' && this.#editDrag.index === i ? ' is-active' : ''}`, cx: p.x, cy: p.y, r: 6 * u }));
+    }
+  }
+
+  /** 形を整えるモードでのポインタ押下。点をつかめば曲げ、線をつかめば移動。それ以外は何もしない。 */
+  #beginEdit(e: PointerEvent, id: number): void {
+    const s = this.#ctrl.currentStrokes.find((x) => x.id === id);
+    if (!s || s.rawPoints.length < 2) return;
+    const pos = this.#toEm(e);
+    const u = 1000 / (this.#size * this.#view.zoom);
+    let index = -1;
+    let best = 18 * u; // つまみをつかめる半径 (画面上で一定)
+    for (const i of pickHandleIndices(s.rawPoints)) {
+      const d = Math.hypot(s.rawPoints[i]!.x - pos.x, s.rawPoints[i]!.y - pos.y);
+      if (d < best) {
+        best = d;
+        index = i;
+      }
+    }
+    let kind: 'bend' | 'move' = 'bend';
+    if (index < 0) {
+      const halfWidthEm = (s.options.baseWidth * (1000 / s.options.canvasPx)) / 2;
+      if (distanceToPolyline(s.rawPoints, pos) > Math.max(16 * u, halfWidthEm + 8 * u)) return;
+      kind = 'move';
+    }
+    e.preventDefault();
+    this.#editDrag = { id, pointerId: e.pointerId, kind, index, start: { x: pos.x, y: pos.y }, dx: 0, dy: 0, raw: s.rawPoints };
+    this.requestRender();
+  }
+
+  #updateEditDrag(e: PointerEvent): void {
+    const d = this.#editDrag;
+    if (!d) return;
+    const s = this.#ctrl.currentStrokes.find((x) => x.id === d.id);
+    if (!s) return;
+    const pos = this.#toEm(e);
+    d.dx = pos.x - d.start.x;
+    d.dy = pos.y - d.start.y;
+    d.raw = (d.kind === 'bend' ? bendRaw(s.rawPoints, s.options, d.index, d.dx, d.dy) : translateRaw(s.rawPoints, d.dx, d.dy)) ?? s.rawPoints;
+    this.requestRender();
+  }
+
+  #cancelEditDrag(): void {
+    if (!this.#editDrag) return;
+    this.#editDrag = null;
+    this.#layered.renderPreview(null);
+    this.requestRender();
   }
 
   #renderGuides(): void {
@@ -240,6 +324,12 @@ export class CanvasView {
       if (this.#drawing.id === e.pointerId) return;
       this.#cancelDrawing();
     }
+    const editId = this.#ctrl.pathEditTargetId;
+    if (editId !== null) {
+      // 形を整えるモード中は、描かずに編集のつかみ判定だけを行う
+      if (!this.#editDrag) this.#beginEdit(e, editId);
+      return;
+    }
     const first = this.#rawPoint(e);
     if (!this.#toEm(e).inside) return;
     e.preventDefault();
@@ -248,6 +338,7 @@ export class CanvasView {
   };
 
   readonly #onMove = (e: PointerEvent): void => {
+    if (this.#editDrag && e.pointerId === this.#editDrag.pointerId) this.#updateEditDrag(e);
     const d = this.#drawing;
     if (d && e.pointerId === d.id) {
       const events = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [];
@@ -258,6 +349,17 @@ export class CanvasView {
   };
 
   readonly #onUp = (e: PointerEvent): void => {
+    const ed = this.#editDrag;
+    if (ed && e.pointerId === ed.pointerId) {
+      this.#updateEditDrag(e);
+      this.#editDrag = null;
+      this.#layered.renderPreview(null);
+      // 動きが小さすぎるもの (ただのタップ) は何も変えない。1 回のドラッグ = 1 回の Undo
+      if (Math.hypot(ed.dx, ed.dy) >= 0.5) {
+        if (ed.kind === 'bend') this.#ctrl.bendStroke(ed.id, ed.index, ed.dx, ed.dy);
+        else this.#ctrl.translateStroke(ed.id, ed.dx, ed.dy);
+      } else this.requestRender();
+    }
     const d = this.#drawing;
     if (d && e.pointerId === d.id) {
       d.raw.push(this.#rawPoint(e));
@@ -275,6 +377,7 @@ export class CanvasView {
 
   readonly #onCancel = (e: PointerEvent): void => {
     if (this.#drawing && e.pointerId === this.#drawing.id) this.#cancelDrawing();
+    if (this.#editDrag && e.pointerId === this.#editDrag.pointerId) this.#cancelEditDrag();
     if (e.pointerType === 'touch') this.#nav.cancel(e.pointerId);
   };
 
@@ -328,6 +431,7 @@ export class CanvasView {
     const plan = planAnimation(this.#ctrl.currentStrokes);
     if (plan.total === 0) return false;
     this.#cancelDrawing();
+    this.#cancelEditDrag();
     this.#xray.replaceChildren();
     const anim = { plan, start: performance.now(), raf: 0 };
     this.#anim = anim;

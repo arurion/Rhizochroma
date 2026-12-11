@@ -414,6 +414,87 @@ describe('Studio (スモーク: 実際にマウントして操作する)', () =>
     expect(q('.stroke-row').classList.contains('is-sketching')).toBe(false);
   });
 
+  it('形を整える: つまみ(点)のドラッグで曲げ、線のドラッグで動かす。タップでは変わらず、描き足しもしない', () => {
+    ctrl.addGlyphs('あ');
+    ctrl.selectPreset(1);
+    const stage = fixLayout();
+    stroke(stage); // EM では (100,300) → (580,360)
+    const row = q<HTMLElement>('.stroke-row');
+    row.querySelector<HTMLButtonElement>('.row-hit')!.click();
+    const b = btn(row, '形を整える: 点をドラッグで曲げ、線をドラッグで動かす (PC は矢印キーで微調整)');
+    expect(b.getAttribute('aria-pressed')).toBe('false');
+    b.click();
+    expect(ctrl.pathEditTargetId).not.toBeNull();
+    expect(q('.stroke-row').classList.contains('is-editing')).toBe(true);
+    expect(b.getAttribute('aria-pressed')).toBe('true');
+    ctrl.setPrefs({ xray: false });
+    const flush = () => new Promise((r) => setTimeout(r, 40));
+    return flush().then(async () => {
+      expect(root.querySelectorAll('.edit-node').length).toBeGreaterThanOrEqual(3);
+      expect(root.querySelectorAll('.edit-node').length).toBeLessThanOrEqual(9);
+      const before = JSON.parse(JSON.stringify(ctrl.currentStrokes[0]!.rawPoints)) as { x: number; y: number; w?: number }[];
+
+      // タップ (動かさない): 変わらない・新しい画にならない
+      stage.dispatchEvent(pointer('pointerdown', { id: 5, x: 100, y: 200 }));
+      stage.dispatchEvent(pointer('pointerup', { id: 5, x: 100, y: 200 }));
+      expect(ctrl.currentStrokes).toHaveLength(1);
+      expect(ctrl.currentStrokes[0]!.rawPoints).toEqual(before);
+
+      // 紙の遠い所を押しても描かない (モード中は新しい画を描かない)
+      stage.dispatchEvent(pointer('pointerdown', { id: 6, x: 500, y: 500 }));
+      stage.dispatchEvent(pointer('pointermove', { id: 6, x: 520, y: 520 }));
+      stage.dispatchEvent(pointer('pointerup', { id: 6, x: 540, y: 540 }));
+      expect(ctrl.currentStrokes).toHaveLength(1);
+      expect(ctrl.currentStrokes[0]!.rawPoints).toEqual(before);
+
+      // 始点のつまみを下へ 50px (= EM で +100) ドラッグ → 曲がる。太さは固定される
+      stage.dispatchEvent(pointer('pointerdown', { id: 7, x: 100, y: 200 }));
+      stage.dispatchEvent(pointer('pointermove', { id: 7, x: 100, y: 225 }));
+      stage.dispatchEvent(pointer('pointermove', { id: 7, x: 100, y: 250 }));
+      stage.dispatchEvent(pointer('pointerup', { id: 7, x: 100, y: 250 }));
+      const bent = ctrl.currentStrokes[0]!.rawPoints;
+      expect(bent[0]!.y).toBeCloseTo(before[0]!.y + 100, 6);
+      expect(bent[bent.length - 1]!.y).toBeCloseTo(before[before.length - 1]!.y, 6); // 遠い終点は動かない
+      expect(bent.every((p) => typeof p.w === 'number')).toBe(true);
+      ctrl.undo();
+      expect(ctrl.currentStrokes[0]!.rawPoints).toEqual(before); // 1 回のドラッグ = 1 回の Undo
+
+      // 線の途中をドラッグ → 全体が (+60, +40) 動く。太さは固定しない。
+      // つまみ (代表点) は生入力点の添字 0,1,3,4,7 = EM x が 100,180,340,420,580。添字 2 (EM x=260, クライアント 180) は
+      // 両隣のつまみから 80 EM 離れていて、つかめる半径 (約 56 EM) の外なので、線の本体として動かす
+      stage.dispatchEvent(pointer('pointerdown', { id: 8, x: 180, y: 210 }));
+      stage.dispatchEvent(pointer('pointermove', { id: 8, x: 195, y: 220 }));
+      stage.dispatchEvent(pointer('pointerup', { id: 8, x: 210, y: 230 }));
+      const moved = ctrl.currentStrokes[0]!.rawPoints;
+      expect(moved).toHaveLength(before.length);
+      moved.forEach((p, i) => {
+        expect(p.x).toBeCloseTo(before[i]!.x + 60, 6);
+        expect(p.y).toBeCloseTo(before[i]!.y + 40, 6);
+        expect('w' in p).toBe(false);
+      });
+      ctrl.undo();
+
+      // 矢印キーで微調整 (Shift で 10 倍)。連続した微調整は 1 回の Undo
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', shiftKey: true, bubbles: true }));
+      expect(ctrl.currentStrokes[0]!.rawPoints[0]!.x).toBeCloseTo(before[0]!.x + 1, 6);
+      expect(ctrl.currentStrokes[0]!.rawPoints[0]!.y).toBeCloseTo(before[0]!.y + 10, 6);
+      ctrl.undo();
+      expect(ctrl.currentStrokes[0]!.rawPoints).toEqual(before);
+
+      // Escape でモードを終える。終えたら矢印キーは何もしない
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      expect(ctrl.pathEditTargetId).toBeNull();
+      await flush(); // 描画はフレームごとにまとめられる
+      expect(root.querySelectorAll('.edit-node')).toHaveLength(0);
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+      expect(ctrl.currentStrokes[0]!.rawPoints).toEqual(before);
+      // モード外では描ける
+      stroke(stage, 9, 'mouse', 400);
+      expect(ctrl.currentStrokes).toHaveLength(2);
+    });
+  });
+
   it('文字をゴミ箱へ → 左のゴミ箱に出て、復元で戻る。完全削除は確認を出し、キャンセルなら消えない', () => {
     ctrl.addGlyphs('あい');
     expect(root.querySelectorAll('.glyph-row')).toHaveLength(3);

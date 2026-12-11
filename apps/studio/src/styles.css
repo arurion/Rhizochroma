@@ -183,7 +183,7 @@ button, input { font: inherit; color: inherit; }
 }
 .stroke-row.is-hidden .row-main { opacity: 0.5; }
 .row-actions { display: flex; flex: none; }
-.stroke-row.is-sketching { box-shadow: inset 3px 0 0 rgb(var(--accent-pop-rgb)); }
+.stroke-row.is-sketching, .stroke-row.is-editing { box-shadow: inset 3px 0 0 rgb(var(--accent-pop-rgb)); }
 .only-selected { display: none; }
 .stroke-row.is-selected .only-selected { display: inline-grid; }
 .has-actions .icon-btn { width: 40px; }
@@ -296,6 +296,9 @@ button, input { font: inherit; color: inherit; }
 .xray-outline { fill: none; stroke: rgb(244 114 182 / 0.9); stroke-width: 1; }
 .xray-handle-line { stroke: rgb(var(--accent-active) / 0.6); stroke-width: 1; }
 .xray-handle { fill: #fff; stroke: rgb(var(--accent-active)); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.edit-line { fill: none; stroke: rgb(var(--accent-active) / 0.55); stroke-width: 1; stroke-dasharray: 4 3; }
+.edit-node { fill: #fff; stroke: rgb(var(--accent-active)); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.edit-node.is-active { fill: rgb(var(--accent-active)); }
 .xray-anchor { fill: rgb(244 114 182); }
 .fit-btn { position: absolute; left: 10px; bottom: calc(10px + env(safe-area-inset-bottom)); --drop: var(--shadow-1); }
 

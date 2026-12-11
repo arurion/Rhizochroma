@@ -265,6 +265,9 @@ export function createRightPane(ctrl: StudioController, helpers: PaneHelpers): P
       const sketching = id === ctrl.sketchTargetId;
       row.classList.toggle('is-sketching', sketching);
       row.querySelector('button[aria-label^="部分修正"]')?.setAttribute('aria-pressed', String(sketching));
+      const editing = id === ctrl.pathEditTargetId;
+      row.classList.toggle('is-editing', editing);
+      row.querySelector('button[aria-label^="形を整える"]')?.setAttribute('aria-pressed', String(editing));
     }
   };
 
@@ -272,6 +275,15 @@ export function createRightPane(ctrl: StudioController, helpers: PaneHelpers): P
   const sketchBtn = (id: number): HTMLButtonElement => {
     const b = iconButton('redraw', '部分修正: 次に描く線でこの画の一部を描き直す', () => {
       if (ctrl.toggleSketchEdit(id)) helpers.toast('直したい部分をなぞるように描いてください (両端が元の線の近くに来るように)');
+    }, 'only-selected');
+    b.setAttribute('aria-pressed', 'false');
+    return b;
+  };
+
+  /** 形を整える: 入っている間、点をドラッグで曲げ、線をドラッグで動かす (PC は矢印キーで微調整)。もう一度押すと終わる。 */
+  const editBtn = (id: number): HTMLButtonElement => {
+    const b = iconButton('move', '形を整える: 点をドラッグで曲げ、線をドラッグで動かす (PC は矢印キーで微調整)', () => {
+      if (ctrl.togglePathEdit(id)) helpers.toast('点をドラッグで曲げ、線をドラッグで動かせます (PC は矢印キーで微調整)');
     }, 'only-selected');
     b.setAttribute('aria-pressed', 'false');
     return b;
@@ -293,6 +305,7 @@ export function createRightPane(ctrl: StudioController, helpers: PaneHelpers): P
           iconButton('up', '書き順を 1 つ前へ', () => ctrl.moveStroke(s.id, -1), 'only-selected'),
           iconButton('down', '書き順を 1 つ後ろへ', () => ctrl.moveStroke(s.id, 1), 'only-selected'),
           sketchBtn(s.id),
+          editBtn(s.id),
           iconButton('check', '今のペンをこの画に適用', () => {
             ctrl.applyPenToStroke(s.id);
             helpers.toast('今のペンを適用しました');
@@ -395,7 +408,7 @@ export function createRightPane(ctrl: StudioController, helpers: PaneHelpers): P
         renderVariants();
         renderStrokes();
       }
-      if (reason === 'selection' || reason === 'hover' || reason === 'stroke' || reason === 'sketch') syncStrokeClasses();
+      if (reason === 'selection' || reason === 'hover' || reason === 'stroke' || reason === 'sketch' || reason === 'pathedit') syncStrokeClasses();
       if (reason === 'prefs' || reason === 'project') syncPrefs();
     },
   };
