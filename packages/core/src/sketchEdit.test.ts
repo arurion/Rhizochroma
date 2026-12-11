@@ -3,7 +3,7 @@ import { computeWidths } from './dynamics';
 import { filterPoints } from './filter';
 import { makeStrokeOptions } from './options';
 import { buildStrokeOutline } from './pipeline';
-import { cumulativeLength, interpolateAt, nearestArcLength, pinWidths, sketchEdit } from './sketchEdit';
+import { cumulativeLength, dedupeRawPoints, interpolateAt, nearestArcLength, pinWidths, sketchEdit, sketchMinSpan, sketchSnapDistance, trySketchEdit } from './sketchEdit';
 import { MAX_WIDTH_PX, MIN_WIDTH_PX, hasPinnedWidths, isClosedOutline, type RawPoint } from './types';
 
 const opts = (model: 'Velvet' | 'Cobalt' | 'Rococo' = 'Velvet') => makeStrokeOptions(model, { baseWidth: 12, smoothing: 1, canvasPx: 1000 });
@@ -207,5 +207,80 @@ describe('sketchEdit', () => {
     const r = sketchEdit(line(), o, np)!;
     expect(r.rawPoints.map((p) => p.x)).toEqual([-10, 300, 700, 1010]);
     expect(hasPinnedWidths(r.rawPoints)).toBe(true);
+  });
+});
+
+describe('sketchEdit: 距離ガード (実機の「ワープ」の回帰)', () => {
+  const o = opts();
+  const minGap = (pts: RawPoint[]) => Math.min(...pts.slice(1).map((p, i) => Math.hypot(p.x - pts[i]!.x, p.y - pts[i]!.y)));
+  const minDt = (pts: RawPoint[]) => Math.min(...pts.slice(1).map((p, i) => p.t - pts[i]!.t));
+
+  it('許容距離は 入力 px で max(48, baseWidth × 2.5) 相当 (EM へ換算)', () => {
+    expect(sketchSnapDistance(o)).toBeCloseTo(48, 9); // canvasPx 1000 → 1 px = 1 EM、12 × 2.5 = 30 < 48
+    const wide = makeStrokeOptions('Velvet', { baseWidth: 40, smoothing: 1, canvasPx: 1000 });
+    expect(sketchSnapDistance(wide)).toBeCloseTo(100, 9);
+    const small = makeStrokeOptions('Velvet', { baseWidth: 12, smoothing: 1, canvasPx: 500 });
+    expect(sketchSnapDistance(small)).toBeCloseTo(96, 9); // 500px の紙では 1 px = 2 EM
+    expect(sketchMinSpan(small)).toBeCloseTo(12, 9);
+  });
+
+  it('始点または終点が元の線から離れすぎていれば、理由つきで拒否する (元の線の約 156 EM / 91 EM 外れた点へのワープ)', () => {
+    const raw = line();
+    const far = (dy: number) => [{ x: 400, y: 500 + dy, t: 0 }, { x: 550, y: 440, t: 5 }, { x: 700, y: 500, t: 10 }];
+    expect(trySketchEdit(raw, o, far(156))).toEqual({ ok: false, reason: 'too-far' });
+    expect(trySketchEdit(raw, o, far(91))).toEqual({ ok: false, reason: 'too-far' }); // この紙 (1 px = 1 EM) の許容は 48 EM
+    expect(sketchEdit(raw, o, far(156))).toBeNull();
+    const farEnd = [{ x: 400, y: 500, t: 0 }, { x: 550, y: 440, t: 5 }, { x: 700, y: 640, t: 10 }];
+    expect(trySketchEdit(raw, o, farEnd)).toEqual({ ok: false, reason: 'too-far' });
+    expect(trySketchEdit(raw, o, far(40)).ok).toBe(true); // 許容内 (48 EM) は通る
+  });
+
+  it('始点と終点が元の線のほぼ同じ場所に対応する場合は、置き換える区間が無いので拒否する', () => {
+    const raw = line();
+    const loop = [{ x: 400, y: 500, t: 0 }, { x: 420, y: 450, t: 5 }, { x: 403, y: 505, t: 10 }]; // 区間 3 EM (< 6 px)
+    expect(trySketchEdit(raw, o, loop)).toEqual({ ok: false, reason: 'same-spot' });
+    expect(trySketchEdit(raw, o, [{ x: 400, y: 500, t: 0 }, { x: 400, y: 505, t: 10 }])).toEqual({ ok: false, reason: 'same-spot' });
+  });
+
+  it('点が足りない・非有限は too-few', () => {
+    const raw = line();
+    expect(trySketchEdit([raw[0]!], o, patch([400, 700]))).toEqual({ ok: false, reason: 'too-few' });
+    expect(trySketchEdit(raw, o, [{ x: 400, y: 500, t: 0 }])).toEqual({ ok: false, reason: 'too-few' });
+    expect(trySketchEdit(raw, o, [{ x: 400, y: 500, t: 0 }, { x: 400.01, y: 500, t: 1 }])).toEqual({ ok: false, reason: 'too-few' }); // 重複除去で 1 点になる
+  });
+
+  it('軌跡の中・終端の重複点 (pointerup の繰り返し) は除かれ、結果に距離 0 の隣接点も時刻差 0 もない', () => {
+    const raw = line();
+    const np = patch([400, 475, 550, 625, 700]);
+    const withDup = [np[0]!, np[1]!, { ...np[1]!, t: np[1]!.t }, np[2]!, np[3]!, np[4]!, { ...np[4]! }]; // 途中と終端に重複
+    const r = sketchEdit(raw, o, withDup)!;
+    expect(minGap(r.rawPoints)).toBeGreaterThan(0.04);
+    expect(minDt(r.rawPoints)).toBeGreaterThan(0);
+    expect(r.rawPoints.map((p) => p.x).slice(8, 13)).toEqual([400, 475, 550, 625, 700]);
+  });
+
+  it('結合の境界で直前の点とほぼ重なる点 (距離 < 0.05 EM) も除かれる', () => {
+    const raw = line();
+    // 始点が元の頂点 350 のわずか先 (350.01): 前の元の点 (350) と重なる。終点も元の頂点 750 の手前 (749.99)
+    const np = [{ x: 350.01, y: 500, t: 0 }, { x: 450, y: 440, t: 5 }, { x: 600, y: 440, t: 10 }, { x: 749.99, y: 500, t: 15 }];
+    const r = sketchEdit(raw, o, np)!;
+    expect(minGap(r.rawPoints)).toBeGreaterThan(0.04);
+    expect(minDt(r.rawPoints)).toBeGreaterThan(0);
+    expect(r.rawPoints.every((p) => Number.isFinite(p.w))).toBe(true);
+  });
+
+  it('時刻は結合後も厳密に単調増加 (時間幅 0 の区間・時刻が逆戻りする入力でも)', () => {
+    const raw = line().map((p, i) => (i >= 8 && i <= 14 ? { ...p, t: line()[8]!.t } : p));
+    const r = sketchEdit(raw, o, patch([400, 475, 550, 625, 700]))!;
+    expect(minDt(r.rawPoints)).toBeGreaterThan(0);
+  });
+
+  it('dedupeRawPoints: 近い点を除き、時刻が進まない点は 1 ms 進める。入力は変更しない', () => {
+    const pts: RawPoint[] = [{ x: 0, y: 0, t: 5 }, { x: 0.01, y: 0, t: 6 }, { x: 10, y: 0, t: 5 }, { x: 20, y: 0, t: 5 }];
+    const copy = JSON.parse(JSON.stringify(pts));
+    const out = dedupeRawPoints(pts);
+    expect(pts).toEqual(copy);
+    expect(out.map((p) => [p.x, p.t])).toEqual([[0, 5], [10, 6], [20, 7]]);
+    expect(dedupeRawPoints(pts, 0).length).toBe(4); // eps 0 は座標の重複を除かない (時刻だけそろえる)
   });
 });

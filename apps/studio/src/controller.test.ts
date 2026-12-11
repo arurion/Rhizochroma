@@ -695,6 +695,21 @@ describe('StudioController: 部分修正 (sketchEdit)', () => {
     expect(c.canUndo).toBe(true); // 履歴に載っていない (最初の 1 画の取り消しは残る)
   });
 
+  it('失敗の理由が分かる: 離れすぎ (too-far) / 同じ場所 (same-spot) / 短すぎ (too-few)。成功すると消える', () => {
+    const { c, s } = setup();
+    const fail = (pts: { x: number; y: number; t: number }[]) => {
+      c.toggleSketchEdit(s.id);
+      expect(c.commitStroke(pts, 1000)).toBeNull();
+      return c.sketchFailureReason;
+    };
+    expect(fail([{ x: 200, y: 600, t: 0 }, { x: 300, y: 450, t: 9 }, { x: 340, y: 300, t: 18 }])).toBe('too-far'); // 始点が元の線から 300 EM 離れている
+    expect(fail([{ x: 200, y: 300, t: 0 }, { x: 200, y: 330, t: 9 }])).toBe('same-spot');
+    expect(fail([{ x: 200, y: 300, t: 0 }])).toBe('too-few');
+    c.toggleSketchEdit(s.id);
+    expect(c.commitStroke(patchPts([180, 240, 300]), 1000)).not.toBeNull();
+    expect(c.sketchFailureReason).toBeNull();
+  });
+
   it('今のペンを適用 (applyPenToStroke) すると固定された幅は外れ、新しいペンで計算し直す', () => {
     const { c, s } = setup();
     c.toggleSketchEdit(s.id);

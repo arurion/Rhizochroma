@@ -8,7 +8,8 @@ import {
   morphWeightOptions,
   resolveDynamics,
   sanitizeSmoothing,
-  sketchEdit,
+  trySketchEdit,
+  type SketchFailure,
   translateRaw,
   type DynamicsParams,
   type PenModel,
@@ -112,6 +113,8 @@ export class StudioController {
   #selected: number | null = null;
   /** 部分修正の対象 (次に描いた線で一部を描き直す)。選択中のストロークと一致している間だけ有効 */
   #sketchTarget: number | null = null;
+  /** 直前の部分修正が失敗した理由 (成功したら null) */
+  #sketchFailure: SketchFailure | null = null;
   /** 形を整えるモードの対象 (点をドラッグで曲げる・線をドラッグで動かす)。選択中のストロークと一致している間だけ有効 */
   #pathEdit: number | null = null;
   /** 直前の矢印キーでの微調整 (連続した微調整を 1 回の Undo にまとめるため) */
@@ -440,6 +443,10 @@ export class StudioController {
   }
 
   // ---- ストローク ----
+  /** 直前の部分修正が失敗した理由 (トーストの文言に使う)。成功したら null。 */
+  get sketchFailureReason(): SketchFailure | null {
+    return this.#sketchFailure;
+  }
   /** 部分修正を待っているストロークの ID (無ければ null)。選択を変えると解除される。 */
   get sketchTargetId(): number | null {
     return this.#sketchTarget !== null && this.#sketchTarget === this.#selected ? this.#sketchTarget : null;
@@ -519,12 +526,14 @@ export class StudioController {
     const id = this.#sketchTarget!;
     this.#sketchTarget = null;
     const target = this.currentStrokes.find((s) => s.id === id);
-    const r = target ? sketchEdit(target.rawPoints, target.options, rawPoints) : null;
-    if (!target || !r || !this.#store.updateStroke(this.#key, id, { rawPoints: r.rawPoints })) {
+    const r = target ? trySketchEdit(target.rawPoints, target.options, rawPoints) : null;
+    if (!target || !r || !r.ok || !this.#store.updateStroke(this.#key, id, { rawPoints: r.rawPoints })) {
+      this.#sketchFailure = r && !r.ok ? r.reason : 'too-few';
       this.#emit('sketch');
       this.#emit('sketchFailed');
       return null;
     }
+    this.#sketchFailure = null;
     this.#selected = id;
     this.#emit('sketch');
     this.#emit('stroke');

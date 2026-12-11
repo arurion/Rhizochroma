@@ -119,3 +119,91 @@ describe('fitting (Schneider)', () => {
     expect(fitClosedPolygon(src, 0.8)).toEqual(fitClosedPolygon(src, 0.8));
   });
 });
+
+describe('fitClosedPolygon: 制御点の暴走ガード (実機の「謎の線」の回帰)', () => {
+  /** 決定的な疑似乱数 */
+  const lcg = (seed: number) => () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32);
+
+  /** 急な折り返し (ほぼ 180°) と微小な歩幅が混ざった、閉じた多角形 */
+  function jagged(rand: () => number, n: number): Point[] {
+    const pts: Point[] = [];
+    let x = 500;
+    let y = 500;
+    let a = rand() * Math.PI * 2;
+    for (let i = 0; i < n; i++) {
+      pts.push({ x, y });
+      const hairpin = rand() < 0.25;
+      a += hairpin ? Math.PI + (rand() - 0.5) * 0.4 : (rand() - 0.5) * 1.2;
+      const step = rand() < 0.4 ? 0.3 + rand() * 2 : 2 + rand() * 20;
+      x += Math.cos(a) * step;
+      y += Math.sin(a) * step;
+    }
+    return pts;
+  }
+
+  it('どの C も、制御点ハンドルの長さが弦長の 2 倍以内 (発散した連立方程式の解を使わない)', () => {
+    const rand = lcg(12345);
+    let curves = 0;
+    for (let k = 0; k < 400; k++) {
+      const out = fitClosedPolygon(jagged(rand, 20 + Math.floor(rand() * 100)), 0.8);
+      let cur: Point | null = null;
+      for (const c of out) {
+        if (c.type === 'M' || c.type === 'L') cur = { x: c.x, y: c.y };
+        else if (c.type === 'C' && cur) {
+          const chord = Math.hypot(c.x - cur.x, c.y - cur.y);
+          const h1 = Math.hypot(c.cp1x - cur.x, c.cp1y - cur.y);
+          const h2 = Math.hypot(c.cp2x - c.x, c.cp2y - c.y);
+          expect(h1).toBeLessThanOrEqual(2 * chord + 0.01);
+          expect(h2).toBeLessThanOrEqual(2 * chord + 0.01);
+          curves++;
+          cur = { x: c.x, y: c.y };
+        }
+      }
+    }
+    expect(curves).toBeGreaterThan(1000); // 十分な数の曲線を検査している
+  });
+
+  it('制御点が入力の外接矩形から大きくはみ出さない (画面外へ吹っ飛ばない)', () => {
+    const rand = lcg(777);
+    for (let k = 0; k < 200; k++) {
+      const poly = jagged(rand, 30 + Math.floor(rand() * 80));
+      const xs = poly.map((p) => p.x);
+      const ys = poly.map((p) => p.y);
+      const diag = Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+      const lim = 2 * diag + 1; // 弦長は外接矩形の対角線以下なので、ハンドルは 2 倍以内
+      for (const c of fitClosedPolygon(poly, 0.8)) {
+        if (c.type !== 'C') continue;
+        for (const [px, py] of [[c.cp1x, c.cp1y], [c.cp2x, c.cp2y]] as const) {
+          expect(px).toBeGreaterThanOrEqual(Math.min(...xs) - lim);
+          expect(px).toBeLessThanOrEqual(Math.max(...xs) + lim);
+          expect(py).toBeGreaterThanOrEqual(Math.min(...ys) - lim);
+          expect(py).toBeLessThanOrEqual(Math.max(...ys) + lim);
+        }
+      }
+    }
+  });
+
+  it('実機の区間 (始点 (746.78, 565.99)・終点 (738.32, 559.00)、弦長 約 11) を含む折り返しでも、ハンドルは弦長の 2 倍以内', () => {
+    // 弦長 11 の区間の両側へ、鋭く折り返す点列をつなぐ
+    const poly: Point[] = [
+      { x: 700, y: 540 }, { x: 724, y: 548 }, { x: 746.78, y: 565.99 }, { x: 744, y: 563 }, { x: 741, y: 561 },
+      { x: 738.32, y: 559 }, { x: 726, y: 566 }, { x: 710, y: 575 }, { x: 690, y: 560 }, { x: 680, y: 545 },
+    ];
+    for (const c of (() => {
+      const out = fitClosedPolygon(poly, 0.8);
+      return out.map((cmd, i) => ({ cmd, prev: out[i - 1] }));
+    })()) {
+      if (c.cmd.type !== 'C' || !c.prev || c.prev.type === 'Z') continue;
+      const e = c.prev as { x: number; y: number };
+      const chord = Math.hypot(c.cmd.x - e.x, c.cmd.y - e.y);
+      expect(Math.hypot(c.cmd.cp1x - e.x, c.cmd.cp1y - e.y)).toBeLessThanOrEqual(2 * chord + 0.01);
+      expect(Math.hypot(c.cmd.cp2x - c.cmd.x, c.cmd.cp2y - c.cmd.y)).toBeLessThanOrEqual(2 * chord + 0.01);
+    }
+  });
+
+  it('なめらかな曲線 (円) のフィッティングは従来どおり少ない点数で収まる (ガードが過剰に効かない)', () => {
+    const circle = Array.from({ length: 120 }, (_, i) => ({ x: 500 + 100 * Math.cos((i / 120) * Math.PI * 2), y: 500 + 100 * Math.sin((i / 120) * Math.PI * 2) }));
+    const out = fitClosedPolygon(circle, 0.8);
+    expect(out.filter((c) => c.type === 'C').length).toBeLessThanOrEqual(8);
+  });
+});
