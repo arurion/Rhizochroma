@@ -440,12 +440,20 @@ describe('Studio (スモーク: 実際にマウントして操作する)', () =>
       stage.dispatchEvent(pointer('pointerup', { id: 5, x: 100, y: 200 }));
       expect(ctrl.currentStrokes).toHaveLength(1);
       expect(ctrl.currentStrokes[0]!.rawPoints).toEqual(before);
+      // つまみのタップは頂点の選択。もう一度タップして解除しておく (選択中の余白ドラッグは、その頂点を曲げる動作になるため)
+      stage.dispatchEvent(pointer('pointerdown', { id: 55, x: 100, y: 200 }));
+      stage.dispatchEvent(pointer('pointerup', { id: 55, x: 100, y: 200 }));
 
-      // 紙の遠い所を押しても描かない (モード中は新しい画を描かない)
+      // 紙の遠い所 (線からも点からも離れた余白) をドラッグ → 描かずに、線全体が動かした量 (+80, +80 EM) だけ動く (指が文字を隠さない)
       stage.dispatchEvent(pointer('pointerdown', { id: 6, x: 500, y: 500 }));
       stage.dispatchEvent(pointer('pointermove', { id: 6, x: 520, y: 520 }));
       stage.dispatchEvent(pointer('pointerup', { id: 6, x: 540, y: 540 }));
       expect(ctrl.currentStrokes).toHaveLength(1);
+      ctrl.currentStrokes[0]!.rawPoints.forEach((p, i) => {
+        expect(p.x).toBeCloseTo(before[i]!.x + 80, 6);
+        expect(p.y).toBeCloseTo(before[i]!.y + 80, 6);
+      });
+      ctrl.undo();
       expect(ctrl.currentStrokes[0]!.rawPoints).toEqual(before);
 
       // 始点のつまみを下へ 50px (= EM で +100) ドラッグ → 曲がる。太さは固定される
@@ -507,6 +515,80 @@ describe('Studio (スモーク: 実際にマウントして操作する)', () =>
     expect(ctrl.sketchFailureReason).toBe('too-far');
     expect(document.body.textContent).toContain('元の線から離れすぎています');
     expect(ctrl.currentStrokes).toHaveLength(1);
+  });
+
+  it('形を整える (操作性): ゴースト・頂点の選択・余白からの相対ドラッグ・つかむ半径 24px', async () => {
+    ctrl.addGlyphs('あ');
+    ctrl.selectPreset(1);
+    const stage = fixLayout();
+    stroke(stage); // EM (100,300) → (580,360)。つまみは添字 0,1,3,4,7 = EM x 100,180,340,420,580
+    const row = q<HTMLElement>('.stroke-row');
+    row.querySelector<HTMLButtonElement>('.row-hit')!.click();
+    btn(row, '形を整える: 点をドラッグで曲げ、線をドラッグで動かす (PC は矢印キーで微調整)').click();
+    const flush = () => new Promise((r) => setTimeout(r, 40));
+    await flush();
+    const pts = () => ctrl.currentStrokes[0]!.rawPoints;
+    const before = JSON.parse(JSON.stringify(pts())) as { x: number; y: number; w?: number }[];
+    const selected = () => root.querySelectorAll('.edit-node.is-selected').length;
+
+    // ゴースト: ドラッグ中は元の形が薄く残る。離すと消える
+    expect(root.querySelectorAll('.edit-ghost')).toHaveLength(0);
+    stage.dispatchEvent(pointer('pointerdown', { id: 11, x: 100, y: 200 }));
+    stage.dispatchEvent(pointer('pointermove', { id: 11, x: 100, y: 230 }));
+    await flush();
+    expect(root.querySelectorAll('.edit-ghost')).toHaveLength(1);
+    expect(root.querySelectorAll('.edit-ghost-line')).toHaveLength(1);
+    stage.dispatchEvent(pointer('pointerup', { id: 11, x: 100, y: 230 }));
+    await flush();
+    expect(root.querySelectorAll('.edit-ghost')).toHaveLength(0);
+    expect(selected()).toBe(1); // 曲げた頂点は選択されたまま
+    expect(pts()[0]!.y).toBeCloseTo(before[0]!.y + 60, 6);
+    const bent = JSON.parse(JSON.stringify(pts())) as { x: number; y: number }[];
+
+    // 余白をドラッグ → 選択中の頂点 (添字 0) が、指の動かした量 (0, +40 EM) だけ動く。別の頂点は選ばれない。終点は動かない
+    stage.dispatchEvent(pointer('pointerdown', { id: 12, x: 500, y: 500 }));
+    stage.dispatchEvent(pointer('pointermove', { id: 12, x: 500, y: 510 }));
+    stage.dispatchEvent(pointer('pointerup', { id: 12, x: 500, y: 520 }));
+    await flush();
+    expect(pts()[0]!.y).toBeCloseTo(bent[0]!.y + 40, 6);
+    expect(pts()[7]!.y).toBeCloseTo(bent[7]!.y, 6);
+    expect(selected()).toBe(1);
+
+    // 余白をタップ → 選択が解除されるだけ (別の点は選ばれない・形は変わらない)
+    const afterBlank = JSON.parse(JSON.stringify(pts()));
+    stage.dispatchEvent(pointer('pointerdown', { id: 13, x: 520, y: 500 }));
+    stage.dispatchEvent(pointer('pointerup', { id: 13, x: 520, y: 500 }));
+    await flush();
+    expect(selected()).toBe(0);
+    expect(pts()).toEqual(afterBlank);
+
+    // 選択が無いときの余白ドラッグは、線全体の平行移動
+    ctrl.undo();
+    ctrl.undo();
+    expect(pts()).toEqual(before);
+    stage.dispatchEvent(pointer('pointerdown', { id: 15, x: 500, y: 500 }));
+    stage.dispatchEvent(pointer('pointermove', { id: 15, x: 505, y: 500 }));
+    stage.dispatchEvent(pointer('pointerup', { id: 15, x: 510, y: 500 }));
+    pts().forEach((p, i) => expect(p.x).toBeCloseTo(before[i]!.x + 20, 6));
+    ctrl.undo();
+
+    // つまみのタップで選択、もう一度で解除
+    stage.dispatchEvent(pointer('pointerdown', { id: 16, x: 140, y: 205 })); // 添字 1 (EM 180, 310)
+    stage.dispatchEvent(pointer('pointerup', { id: 16, x: 140, y: 205 }));
+    await flush();
+    expect(selected()).toBe(1);
+    stage.dispatchEvent(pointer('pointerdown', { id: 17, x: 140, y: 205 }));
+    stage.dispatchEvent(pointer('pointerup', { id: 17, x: 140, y: 205 }));
+    await flush();
+    expect(selected()).toBe(0);
+
+    // つかむ半径 24px (この紙では 1 px = 3.125 EM → 75 EM): つまみから 70 EM 離れていてもつかめる (旧 18px = 56 EM では外れていた)
+    stage.dispatchEvent(pointer('pointerdown', { id: 18, x: 140, y: 240 })); // EM (180, 380): つまみ 1 から 70 EM
+    stage.dispatchEvent(pointer('pointermove', { id: 18, x: 140, y: 250 }));
+    stage.dispatchEvent(pointer('pointerup', { id: 18, x: 140, y: 260 }));
+    expect(pts()[1]!.y).toBeCloseTo(before[1]!.y + 40, 6); // 頂点 1 が曲がった (下へ 20px = 40 EM) (全体の平行移動ではない)
+    expect(pts()[7]!.y).toBeCloseTo(before[7]!.y, 6);
+    expect(pts().every((p) => typeof p.w === 'number')).toBe(true);
   });
 
   it('文字をゴミ箱へ → 左のゴミ箱に出て、復元で戻る。完全削除は確認を出し、キャンセルなら消えない', () => {

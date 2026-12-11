@@ -297,6 +297,9 @@ button, input { font: inherit; color: inherit; }
 .xray-handle-line { stroke: rgb(var(--accent-active) / 0.6); stroke-width: 1; }
 .xray-handle { fill: #fff; stroke: rgb(var(--accent-active)); stroke-width: 1; vector-effect: non-scaling-stroke; }
 .edit-line { fill: none; stroke: rgb(var(--accent-active) / 0.55); stroke-width: 1; stroke-dasharray: 4 3; }
+.edit-ghost { fill: rgb(var(--accent-active) / 0.08); stroke: rgb(var(--accent-active) / 0.45); stroke-width: 1; stroke-dasharray: 3 3; }
+.edit-ghost-line { fill: none; stroke: rgb(var(--accent-active) / 0.3); stroke-width: 1; }
+.edit-node.is-selected { fill: rgb(var(--accent-active) / 0.3); stroke-width: 3; }
 .edit-node { fill: #fff; stroke: rgb(var(--accent-active)); stroke-width: 2; vector-effect: non-scaling-stroke; }
 .edit-node.is-active { fill: rgb(var(--accent-active)); }
 .xray-anchor { fill: rgb(244 114 182); }
