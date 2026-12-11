@@ -26,6 +26,7 @@
   --accent-hover: 96 184 255;
   --accent-strong: 31 111 209;
   --accent-pop: #f472b6;
+  --accent-pop-rgb: 244 114 182;
   --danger: #b42318;
 
   /* 光源は左上: ハイライトは上・左、影は右下 */
@@ -182,6 +183,7 @@ button, input { font: inherit; color: inherit; }
 }
 .stroke-row.is-hidden .row-main { opacity: 0.5; }
 .row-actions { display: flex; flex: none; }
+.stroke-row.is-sketching { box-shadow: inset 3px 0 0 rgb(var(--accent-pop-rgb)); }
 .only-selected { display: none; }
 .stroke-row.is-selected .only-selected { display: inline-grid; }
 .has-actions .icon-btn { width: 40px; }

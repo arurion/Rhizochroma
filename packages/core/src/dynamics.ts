@@ -1,6 +1,6 @@
 import { clamp, lerp } from './math';
 import { DEFAULT_PRESSURE_SENSITIVITY, resolveDynamics, sanitizeBaseWidth } from './options';
-import { MAX_WIDTH_PX, MIN_WIDTH_PX, type DynamicsParams, type RawPoint, type StrokeOptions } from './types';
+import { MAX_WIDTH_PX, MIN_WIDTH_PX, hasPinnedWidths, type DynamicsParams, type RawPoint, type StrokeOptions } from './types';
 
 /** Lean: ewmaBrush / ewmaPenFall / ewmaPenRise。入力が [0,1] なら出力も [0,1] (定理4)。 */
 export const ewmaBrush = (prev: number, curr: number): number => (6 * prev + curr) / 7;
@@ -228,6 +228,8 @@ export function computeWidths(
   const base = sanitizeBaseWidth(options.baseWidth, model);
   const bounds = widthBounds();
   const delta = typeof options.weightDelta === 'number' && Number.isFinite(options.weightDelta) ? options.weightDelta : 0;
+  // 固定された幅 (部分修正などのあと): 力学モデルも終端抜きも掛けず、そのまま使う。ウェイト変形とクランプは維持する
+  if (hasPinnedWidths(points)) return points.map((p) => clampWidth(p.w! + delta, bounds));
   if (model === 'Cobalt') return points.map(() => clampWidth(base + delta, bounds));
 
   const v = pointVelocities(points);

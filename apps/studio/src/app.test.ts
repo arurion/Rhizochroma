@@ -394,6 +394,26 @@ describe('Studio (スモーク: 実際にマウントして操作する)', () =>
     expect(ctrl.currentVariant.id).toBe(activeBefore);
   });
 
+  it('部分修正: 選択した画の行のボタンで待ち状態になり、次に描いた線で置き換わる (行の強調と aria-pressed)', () => {
+    ctrl.addGlyphs('あ');
+    const stage = fixLayout();
+    stroke(stage); // 紙 500px, x: 100→340 (EM では 0..)
+    const row = q<HTMLElement>('.stroke-row');
+    row.querySelector<HTMLButtonElement>('.row-hit')!.click(); // 選択
+    const b = btn(row, '部分修正: 次に描く線でこの画の一部を描き直す');
+    expect(b.getAttribute('aria-pressed')).toBe('false');
+    b.click();
+    expect(ctrl.sketchTargetId).not.toBeNull();
+    expect(q('.stroke-row').classList.contains('is-sketching')).toBe(true);
+    expect(btn(q('.stroke-row'), '部分修正: 次に描く線でこの画の一部を描き直す').getAttribute('aria-pressed')).toBe('true');
+    const nPoints = ctrl.currentStrokes[0]!.rawPoints.length;
+    stroke(stage, 2, 'mouse', 215); // 元の線 (y=200..230) の近くをなぞる
+    expect(ctrl.currentStrokes).toHaveLength(1); // 新しい画にはならない
+    expect(ctrl.currentStrokes[0]!.rawPoints.length).not.toBe(nPoints);
+    expect(ctrl.sketchTargetId).toBeNull();
+    expect(q('.stroke-row').classList.contains('is-sketching')).toBe(false);
+  });
+
   it('文字をゴミ箱へ → 左のゴミ箱に出て、復元で戻る。完全削除は確認を出し、キャンセルなら消えない', () => {
     ctrl.addGlyphs('あい');
     expect(root.querySelectorAll('.glyph-row')).toHaveLength(3);

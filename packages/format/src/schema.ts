@@ -190,11 +190,14 @@ function parseRawPoints(v: unknown, path: string, errors: string[]): RawPoint[] 
   const out: RawPoint[] = [];
   for (let i = 0; i < v.length; i++) {
     const p: unknown = v[i];
-    if (!isObj(p) || !isNum(p.x) || !isNum(p.y) || !isNum(p.t) || (p.p !== undefined && !isNum(p.p))) {
-      errors.push(`${path}[${i}]: must be {x, y, t} (finite numbers) with optional p`);
+    if (!isObj(p) || !isNum(p.x) || !isNum(p.y) || !isNum(p.t) || (p.p !== undefined && !isNum(p.p)) || (p.w !== undefined && !isNum(p.w))) {
+      errors.push(`${path}[${i}]: must be {x, y, t} (finite numbers) with optional p and w`);
       return null;
     }
-    out.push(p.p === undefined ? { x: p.x, y: p.y, t: p.t } : { x: p.x, y: p.y, t: p.t, p: p.p });
+    const pt: RawPoint = { x: p.x, y: p.y, t: p.t };
+    if (p.p !== undefined) pt.p = p.p as number;
+    if (p.w !== undefined) pt.w = p.w as number; // 固定された線幅 [px] (部分修正などのあと)
+    out.push(pt);
   }
   return out;
 }

@@ -17,6 +17,8 @@ export interface StrokeInput {
 interface RebuildState {
   preset: string;
   options: StrokeOptions;
+  /** 生入力点 (部分修正・平行移動・頂点移動で変わる)。変えない更新でも同じ参照を持つ */
+  rawPoints: RawPoint[];
   cachedOutline: PathCommand[];
 }
 
@@ -277,7 +279,7 @@ export class ProjectStore {
   }
 
   /** プリセットや太さなどを後付けで変更し、rawPoints から輪郭を再構築する。書き順・ID は不変。 */
-  updateStroke(key: string, id: number, patch: { preset?: string; options?: StrokeOptions }): boolean {
+  updateStroke(key: string, id: number, patch: { preset?: string; options?: StrokeOptions; rawPoints?: readonly RawPoint[] }): boolean {
     const { vid, strokes } = this.#active(key);
     const cur = strokes.find((s) => s.id === id);
     if (!cur) return false;
@@ -285,12 +287,15 @@ export class ProjectStore {
     const before: RebuildState = {
       preset: cur.preset,
       options: cur.options,
+      rawPoints: cur.rawPoints,
       cachedOutline: cur.cachedOutline ?? buildStrokeOutline(cur.rawPoints, cur.options, { final: true, simplify: true }),
     };
+    const rawPoints = patch.rawPoints ? patch.rawPoints.map((p) => ({ ...p })) : cur.rawPoints;
     const after: RebuildState = {
       preset: patch.preset ?? cur.preset,
       options,
-      cachedOutline: buildStrokeOutline(cur.rawPoints, options, { final: true, simplify: true }),
+      rawPoints,
+      cachedOutline: buildStrokeOutline(rawPoints, options, { final: true, simplify: true }),
     };
     this.#applyState(key, vid, id, after);
     this.#commit({ kind: 'update', key, vid, id, before, after }, 'updateStroke');
@@ -414,7 +419,7 @@ export class ProjectStore {
 
   #applyState(key: string, vid: number, id: number, state: RebuildState): void {
     const next = updateOptionsById(this.#variantStrokes(key, vid), id, state.options).map((s) =>
-      s.id === id ? { ...s, preset: state.preset, cachedOutline: state.cachedOutline } : s,
+      s.id === id ? { ...s, preset: state.preset, rawPoints: state.rawPoints, cachedOutline: state.cachedOutline } : s,
     );
     this.#setStrokes(key, vid, next);
   }

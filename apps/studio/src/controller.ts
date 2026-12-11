@@ -3,9 +3,11 @@ import {
   MAX_WIDTH_PX,
   MIN_WIDTH_PX,
   clamp,
+  hasPinnedWidths,
   morphWeightOptions,
   resolveDynamics,
   sanitizeSmoothing,
+  sketchEdit,
   type DynamicsParams,
   type PenModel,
   type RawPoint,
@@ -106,6 +108,8 @@ export class StudioController {
   #key: string = NOTDEF_KEY;
   #hover: number | null = null;
   #selected: number | null = null;
+  /** 部分修正の対象 (次に描いた線で一部を描き直す)。選択中のストロークと一致している間だけ有効 */
+  #sketchTarget: number | null = null;
   #saveState: SaveState = 'idle';
   #savedAt: number | null = null;
   #autosaver: Autosaver | null = null;
@@ -263,6 +267,7 @@ export class StudioController {
     this.#key = key;
     this.#hover = null;
     this.#selected = null;
+    this.#sketchTarget = null;
     this.#emit('glyph');
     return true;
   }
@@ -428,8 +433,44 @@ export class StudioController {
   }
 
   // ---- ストローク ----
+  /** 部分修正を待っているストロークの ID (無ければ null)。選択を変えると解除される。 */
+  get sketchTargetId(): number | null {
+    return this.#sketchTarget !== null && this.#sketchTarget === this.#selected ? this.#sketchTarget : null;
+  }
+  /** 選択中のストロークを部分修正の対象にする (次に描いた 1 本で、その線の一部を描き直す)。もう一度呼ぶと解除する。 */
+  toggleSketchEdit(id: number): boolean {
+    if (!this.currentStrokes.some((s) => s.id === id)) return false;
+    if (this.sketchTargetId === id) {
+      this.#sketchTarget = null;
+    } else {
+      this.#selected = id;
+      this.#sketchTarget = id;
+    }
+    this.#emit('sketch');
+    return this.#sketchTarget !== null;
+  }
+  /**
+   * 描いた線を、部分修正の対象 (あれば) への修正として適用する。1 回だけ有効 (成功しても失敗しても解除する)。
+   * 修正できない線 (短すぎる・始点と終点が同じ位置に対応する) は何も変えず、'sketchFailed' を通知する。
+   */
+  #commitSketch(rawPoints: readonly RawPoint[]): Stroke | null {
+    const id = this.#sketchTarget!;
+    this.#sketchTarget = null;
+    const target = this.currentStrokes.find((s) => s.id === id);
+    const r = target ? sketchEdit(target.rawPoints, target.options, rawPoints) : null;
+    if (!target || !r || !this.#store.updateStroke(this.#key, id, { rawPoints: r.rawPoints })) {
+      this.#emit('sketch');
+      this.#emit('sketchFailed');
+      return null;
+    }
+    this.#selected = id;
+    this.#emit('sketch');
+    this.#emit('stroke');
+    return this.currentStrokes.find((s) => s.id === id) ?? null;
+  }
   commitStroke(rawPoints: readonly RawPoint[], canvasPx: number): Stroke | null {
     if (rawPoints.length === 0) return null;
+    if (this.sketchTargetId !== null) return this.#commitSketch(rawPoints);
     const stroke = this.#store.addStroke(this.#key, {
       preset: this.currentPreset.name,
       options: this.penOptions(canvasPx),
@@ -470,9 +511,12 @@ export class StudioController {
     return this.#store.updateStroke(this.#key, id, {
       preset: this.currentPreset.name,
       options: this.penOptions(s.options.canvasPx),
+      // 部分修正などで固定された線幅は外す (新しいペンの強弱で計算し直す)
+      ...(hasPinnedWidths(s.rawPoints) ? { rawPoints: s.rawPoints.map(({ w: _w, ...p }) => p) } : {}),
     });
   }
   selectStroke(id: number | null): void {
+    if (this.#sketchTarget !== null && this.#sketchTarget !== id) this.#sketchTarget = null;
     if (this.#selected === id) return;
     this.#selected = id;
     this.#emit('selection');
@@ -739,6 +783,7 @@ export class StudioController {
     const cur = this.#store.project.canvases[this.#key];
     const ids = new Set((cur ? activeStrokes(cur) : []).map((s) => s.id));
     if (this.#selected !== null && !ids.has(this.#selected)) this.#selected = null;
+    if (this.#selected === null) this.#sketchTarget = null;
     if (this.#hover !== null && !ids.has(this.#hover)) this.#hover = null;
     if (emit) this.#emit('selection');
   }

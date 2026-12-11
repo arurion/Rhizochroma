@@ -104,6 +104,7 @@ export function mountApp(root: HTMLElement, ctrl: StudioController): MountedApp 
       syncLayout();
       if (reason === 'prefs') view.layout();
     }
+    if (reason === 'sketchFailed') toast('描き直せませんでした。直したい部分の両端を通るように、もう少し長く描いてください');
     syncHeader();
   });
 

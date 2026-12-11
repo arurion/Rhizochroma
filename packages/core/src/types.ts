@@ -15,10 +15,19 @@ export interface Point {
  * - x, y: EM スクエア論理座標 (0..1000)
  * - t: ミリ秒のタイムスタンプ
  * - p: 筆圧 0..1 (取得できた場合のみ)
+ * - w: 固定された線幅 [px] (入力時の CSS px 基準、weightDelta を含まない)。部分修正・平行移動・頂点移動のあとに
+ *   元の筆の強弱を保つために持たせる。**全点に有限の w があるときだけ** computeWidths は力学モデルを使わず
+ *   w をそのまま採用する (クランプと weightDelta は維持)。一部の点にだけある場合は無視される。
  */
 export interface RawPoint extends Point {
   t: number;
   p?: number;
+  w?: number;
+}
+
+/** 全点に有限の固定幅 w があるか (空は false) */
+export function hasPinnedWidths(points: readonly RawPoint[]): boolean {
+  return points.length > 0 && points.every((p) => typeof p.w === 'number' && Number.isFinite(p.w));
 }
 
 /** Lean: DynamicsMode (brush | pen | uniform) */
