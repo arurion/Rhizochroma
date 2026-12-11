@@ -91,8 +91,10 @@ export function createSettings(ctrl: StudioController, helpers: SettingsHelpers)
     checkBtn.disabled = true;
     clear(checkOut);
     checkOut.append(h('p', { class: 'summary' }, `${cps.length} 文字を確認しています…`));
-    const r = await checkFontInBrowser(ctrl.exportOtf().buffer, cps);
+    const exported = ctrl.exportOtf();
+    const r = await checkFontInBrowser(exported.buffer, cps);
     clear(checkOut);
+    for (const w of exported.warnings) checkOut.append(h('p', { class: 'msg' }, w)); // 書き出せなかった合字など
     if (r.error) checkOut.append(h('p', { class: 'msg' }, r.error));
     const ng = r.results.filter((x) => !x.ok).length;
     if (r.results.length > 0) {
@@ -118,7 +120,8 @@ export function createSettings(ctrl: StudioController, helpers: SettingsHelpers)
       if (ctrl.fontCodePoints().length === 0) helpers.toast('ストロークのある文字がありません (.notdef のみ)');
       const f = ctrl.exportOtf();
       downloadBlob(f.name, f.buffer, 'font/otf');
-      helpers.toast(`${f.name} を書き出しました`);
+      const lig = f.ligatureCount > 0 ? ` (合字 ${f.ligatureCount} 件)` : '';
+      helpers.toast(f.warnings.length > 0 ? `${f.name} を書き出しました${lig}。${f.warnings.length} 件は書き出せませんでした: ${f.warnings[0]}` : `${f.name} を書き出しました${lig}`);
     }, { icon: 'download', primary: true }),
     textButton('プロジェクトを保存 (JSON)', () => {
       downloadBlob('rhizochroma.rhizo.json', ctrl.projectJson(true), 'application/json');

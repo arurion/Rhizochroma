@@ -15,7 +15,7 @@ import {
   type PenModel,
   type RawPoint,
 } from '@rhizochroma/core';
-import { buildFontBuffer, canvasToSvg } from '@rhizochroma/exporter';
+import { buildFont, canvasToSvg } from '@rhizochroma/exporter';
 import {
   Autosaver,
   NOTDEF_KEY,
@@ -617,8 +617,15 @@ export class StudioController {
   }
   exportOtf() {
     const { hinting, hintingPpem } = this.#prefs;
-    const built = buildFontBuffer(this.#store.project, hinting ? { hinting: { ppem: hintingPpem } } : {});
-    return { name: 'rhizochroma.otf', buffer: built };
+    const built = buildFont(this.#store.project, hinting ? { hinting: { ppem: hintingPpem } } : {});
+    return {
+      name: 'rhizochroma.otf',
+      buffer: built.font.toArrayBuffer(),
+      /** 書き出した合字の数 */
+      ligatureCount: built.ligatures.length,
+      /** 書き出せなかった合字の規則など (そのまま表示できる文言) */
+      warnings: built.warnings.map((w) => w.message),
+    };
   }
   /** フォントに含まれる文字 (ゴミ箱でなく、採用中の案にストロークがある) のコードポイント */
   fontCodePoints(): number[] {
