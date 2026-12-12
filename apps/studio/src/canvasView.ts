@@ -285,6 +285,13 @@ export class CanvasView {
       { em: p.guideEm, face: p.guideFace, baseline: p.guideBaseline, center: p.guideCenter },
       { ascender: m.ascender, unitsPerEm: m.unitsPerEm },
     );
+    // 合字の下絵ガイド: 構成する各文字を、スロット (1000 ÷ 文字数) の幅へ横に縮めて薄く並べる (書き出しには含まれない)
+    for (const u of this.#ctrl.underlay() ?? []) {
+      const g = svgEl('g', { class: 'underlay', 'data-slot': u.slot, transform: `translate(${(1000 * u.slot) / u.count} 0) scale(${1 / u.count} 1)` });
+      for (const s of u.strokes) g.append(svgEl('path', { class: 'underlay-path', d: pathToSvgD(strokeOutline(s)) }));
+      this.#guides.append(g);
+      if (u.slot > 0) this.#guides.append(svgEl('line', { class: 'underlay-split', x1: (1000 * u.slot) / u.count, y1: 0, x2: (1000 * u.slot) / u.count, y2: 1000, 'vector-effect': 'non-scaling-stroke' }));
+    }
     for (const g of shapes) {
       const common = { class: `guide guide-${g.id}`, 'vector-effect': 'non-scaling-stroke' };
       this.#guides.append(

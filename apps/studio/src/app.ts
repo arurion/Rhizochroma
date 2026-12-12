@@ -1,3 +1,4 @@
+import { NOTDEF_KEY } from '@rhizochroma/format';
 import { CanvasView } from './canvasView';
 import type { StudioController } from './controller';
 import { h } from './dom';
@@ -89,7 +90,7 @@ export function mountApp(root: HTMLElement, ctrl: StudioController): MountedApp 
 
   function syncHeader(): void {
     const c = ctrl.currentCanvas;
-    title.textContent = c.unicode === null ? '.notdef (未定義)' : `${c.label}  ${ctrl.currentKey}`;
+    title.textContent = ctrl.currentKey === NOTDEF_KEY ? '.notdef (未定義)' : c.unicode === null ? `${c.label}  合字` : `${c.label}  ${ctrl.currentKey}`;
     undoBtn.disabled = !ctrl.canUndo;
     redoBtn.disabled = !ctrl.canRedo;
   }

@@ -878,3 +878,66 @@ describe('StudioController: 書き出しの合字', () => {
     expect(out.warnings).toEqual([]);
   });
 });
+
+describe('StudioController: 合字 (UI の土台)', () => {
+  const draw = (c: StudioController, ch: string) => {
+    c.addGlyphs(ch);
+    c.commitStroke(raw(), 360);
+  };
+
+  it('addLigature: 専用グリフを作って開く。一覧に出て、kind は liga。同じ並びは exists', () => {
+    const { c } = make();
+    const r = c.addLigature('より');
+    expect(r).toEqual({ ok: true, key: 'liga:U+3088+U+308A', created: true });
+    expect(c.currentKey).toBe('liga:U+3088+U+308A');
+    expect(c.glyphEntries().find((g) => g.key === r.key)).toMatchObject({ kind: 'liga', label: 'より', codePoint: null });
+    expect(c.ligatureEntries()).toEqual([expect.objectContaining({ label: 'より', own: true, targetLabel: '専用グリフ', strokeCount: 0, trashed: false })]);
+    c.selectGlyph('.notdef');
+    expect(c.addLigature(' より ')).toEqual({ ok: false, reason: 'exists', key: 'liga:U+3088+U+308A' });
+    expect(c.currentKey).toBe('liga:U+3088+U+308A'); // 既存のものを開く
+  });
+
+  it('addLigature: 置換先の既存の文字 (より → ゟ)。無ければそのグリフも作る', () => {
+    const { c } = make();
+    const r = c.addLigature('より', 'ゟ');
+    expect(r).toEqual({ ok: true, key: 'U+309F', created: true });
+    expect(c.currentKey).toBe('U+309F');
+    expect(c.ligatureEntries()[0]).toMatchObject({ own: false, targetLabel: 'ゟ', target: 'U+309F' });
+    expect(c.glyphEntries().some((g) => g.key === 'liga:U+3088+U+308A')).toBe(false);
+  });
+
+  it('addLigature: 不正な入力 (1 文字・9 文字・置換先が 2 文字)', () => {
+    const { c } = make();
+    expect(c.addLigature('あ')).toEqual({ ok: false, reason: 'invalid' });
+    expect(c.addLigature('あいうえおかきくけ')).toEqual({ ok: false, reason: 'invalid' });
+    expect(c.addLigature('')).toEqual({ ok: false, reason: 'invalid' });
+    expect(c.addLigature('より', 'ゟゟ')).toEqual({ ok: false, reason: 'bad-target' });
+    expect(c.ligatureEntries()).toEqual([]);
+  });
+
+  it('removeLigature: 専用グリフはゴミ箱へ (描いた内容は残る)、既存の文字への置換は規則だけ外す', () => {
+    const { c } = make();
+    c.addLigature('より');
+    c.commitStroke(raw(), 360);
+    expect(c.removeLigature([0x3088, 0x308a])).toBe(true);
+    expect(c.ligatureEntries()).toEqual([]);
+    expect(c.trashedGlyphs().map((g) => g.key)).toEqual(['liga:U+3088+U+308A']);
+    expect(c.trashedGlyphs()[0]!.strokeCount).toBe(1);
+    c.addLigature('かき', 'ゟ');
+    expect(c.removeLigature([0x304b, 0x304d])).toBe(true);
+    expect(c.glyphEntries().some((g) => g.key === 'U+309F')).toBe(true);
+  });
+
+  it('underlay (下絵ガイド): 専用グリフと置換先で、構成文字ごとのスロットと描画を返す。通常の文字は null', () => {
+    const { c } = make();
+    draw(c, 'よ');
+    c.addLigature('より'); // り は未作成
+    const u = c.underlay()!;
+    expect(u.map((s) => [s.slot, s.count, s.label, s.strokes.length])).toEqual([[0, 2, 'よ', 1], [1, 2, 'り', 0]]);
+    c.addLigature('よよ', 'ゟ'); // 置換先のゟを開いている
+    expect(c.currentKey).toBe('U+309F');
+    expect(c.underlay()!.map((s) => s.label)).toEqual(['よ', 'よ']);
+    c.selectGlyph('U+3088');
+    expect(c.underlay()).toBeNull();
+  });
+});

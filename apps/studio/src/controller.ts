@@ -39,7 +39,10 @@ import {
   loadPresetLibrary,
   mergeImportedPresets,
   overwritePreset,
+  isLigaKey,
+  ligaKey,
   parseGlyphKey,
+  parseLigaKey,
   parseProject,
   presetToStrokeOptions,
   savePresetAs,
@@ -76,6 +79,8 @@ export interface PenState {
 export interface GlyphEntry {
   key: string;
   codePoint: number | null;
+  /** 通常の文字 / 合字の専用グリフ (`liga:…`) / `.notdef` */
+  kind: 'char' | 'liga' | 'notdef';
   label: string;
   /** 採用中の案の画数 */
   strokeCount: number;
@@ -248,7 +253,8 @@ export class StudioController {
   }
 
   #entry(key: string, c: Canvas): GlyphEntry {
-    return { key, codePoint: c.unicode, label: c.label, strokeCount: activeStrokes(c).length, variantCount: liveVariants(c).length };
+    const kind = key === NOTDEF_KEY ? 'notdef' : isLigaKey(key) ? 'liga' : 'char';
+    return { key, codePoint: c.unicode, kind, label: c.label, strokeCount: activeStrokes(c).length, variantCount: liveVariants(c).length };
   }
   /** ゴミ箱に入っていない文字 */
   glyphEntries(): GlyphEntry[] {
@@ -305,6 +311,60 @@ export class StudioController {
 
   // ---- 文字のゴミ箱 (2 段階削除) ----
   /** ゴミ箱へ移す (ストロークは消えない)。`.notdef` は不可。 */
+  // ---- 合字 (OpenType liga) ----
+  /** 合字の規則の一覧 (表示用)。置換先が専用グリフか既存の文字かも分かる。 */
+  ligatureEntries(): { sequence: number[]; label: string; target: string; targetLabel: string; own: boolean; strokeCount: number; trashed: boolean }[] {
+    const canvases = this.#store.project.canvases;
+    return this.#store.ligatures.map((r) => {
+      const c = canvases[r.target];
+      const own = r.target === ligaKey(r.sequence);
+      return {
+        sequence: [...r.sequence],
+        label: String.fromCodePoint(...r.sequence),
+        target: r.target,
+        targetLabel: own ? '専用グリフ' : (c?.label ?? r.target),
+        own,
+        strokeCount: c ? activeStrokes(c).length : 0,
+        trashed: c ? c.deletedAt !== null : true,
+      };
+    });
+  }
+  /**
+   * 合字を追加する。`text` は構成する文字 (2〜8 文字)、`targetText` は置換先の既存の文字 (1 文字。省略すると専用グリフ)。
+   * 成功 (と、同じ構成文字が既にある場合) は、そのグリフを開く。
+   */
+  addLigature(text: string, targetText = ''): { ok: true; key: string; created: boolean } | { ok: false; reason: 'invalid' | 'bad-target' | 'exists'; key?: string } {
+    const seq = splitScalars(text.trim());
+    if (seq.invalid.length > 0 || seq.scalars.length < 2 || seq.scalars.length > 8) return { ok: false, reason: 'invalid' };
+    let targetCp: number | undefined;
+    if (targetText.trim() !== '') {
+      const t = splitScalars(targetText.trim());
+      if (t.invalid.length > 0 || t.scalars.length !== 1) return { ok: false, reason: 'bad-target' };
+      targetCp = t.scalars[0];
+    }
+    const r = this.#store.addLigature(seq.scalars, targetCp);
+    if (r.ok || r.reason === 'exists') this.selectGlyph(r.key);
+    return r.ok ? r : r.reason === 'exists' ? { ok: false, reason: 'exists', key: r.key } : { ok: false, reason: 'invalid' };
+  }
+  /** 合字の規則を外す (専用グリフはゴミ箱へ。既存の文字への置換なら規則だけ)。 */
+  removeLigature(sequence: readonly number[]): boolean {
+    return this.#store.removeLigature(sequence);
+  }
+  /**
+   * 下絵ガイド: いま開いているグリフが、合字の専用グリフ、または合字の置換先 (例: より → ゟ のゟ) なら、
+   * 構成する各文字の描画 (採用中の案) を、スロットの並びで返す。無ければ null。
+   */
+  underlay(): { slot: number; count: number; label: string; strokes: Stroke[] }[] | null {
+    const key = this.#key;
+    const rule = parseLigaKey(key) ? { sequence: parseLigaKey(key)! } : this.#store.ligatures.find((r) => r.target === key);
+    if (!rule) return null;
+    const canvases = this.#store.project.canvases;
+    return rule.sequence.map((cp, slot) => {
+      const c = canvases[glyphKey(cp)];
+      return { slot, count: rule.sequence.length, label: String.fromCodePoint(cp), strokes: c && c.deletedAt === null ? activeStrokes(c).filter((s) => s.visible) : [] };
+    });
+  }
+
   trashGlyph(key: string): boolean {
     return this.#store.softDeleteGlyph(key);
   }
