@@ -941,3 +941,21 @@ describe('StudioController: 合字 (UI の土台)', () => {
     expect(c.underlay()).toBeNull();
   });
 });
+
+describe('StudioController: コードポイント表記での文字追加', () => {
+  it('addGlyphs: U+ / 0x / 範囲で追加できる。無効な値は invalid に返す', () => {
+    const { c } = make();
+    const r = c.addGlyphs('U+3042 0x20BB7, U+3044..U+3045 U+D800 0x110000');
+    expect(r.added).toEqual([0x3042, 0x20bb7, 0x3044, 0x3045]);
+    expect(r.invalid).toEqual(['U+D800', '0x110000']);
+    expect(c.glyphEntries().map((g) => g.key)).toEqual(expect.arrayContaining(['U+3042', 'U+20BB7', 'U+3044', 'U+3045']));
+    expect(c.addGlyphs('U').added).toEqual([0x55]); // 単独の U は文字
+  });
+
+  it('addLigature: 構成文字・置換先もコードポイント表記で入力できる', () => {
+    const { c } = make();
+    expect(c.addLigature('U+3088 U+308A', 'U+309F')).toEqual({ ok: true, key: 'U+309F', created: true });
+    expect(c.ligatureEntries()[0]).toMatchObject({ label: 'より', target: 'U+309F' });
+    expect(c.addLigature('U+D800 U+3042')).toEqual({ ok: false, reason: 'invalid' });
+  });
+});

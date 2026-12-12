@@ -276,6 +276,20 @@ Step 5 と §3.3.1 の完了後の拡張フェーズ。複数文字の並びを 
 * **データ形式 (フォーマット 1.2.0, 実装済み)**: 専用の合字グリフは、キャンバスのキーが `liga:U+0066+U+0069`（構成文字の正規キーを `+` でつなぐ。2〜8 個）、`unicode: null`。`Project.ligatures` の各要素は `{ sequence: number[]; target: string }`（target は専用グリフのキー、または `U+309F` のような既存の Unicode グリフのキー）。旧 1.0 / 1.1 は自動で 1.2.0 へ移行する。
 * **検証**: `.otf` を読み戻して GSUB の `liga` が存在すること、最長一致の順序、非 BMP を構成文字に含む場合も壊れないこと、を単体テストで確認する。保存形式（`.rhizo.json`）への追加は、フォーマット版を上げて旧データを自動移行する（案・ゴミ箱の移行と同じ方針）。
 
+### 3.3.3 Step 6 後半（計画）: 異体字 (Unicode 異体字シーケンス: IVS / SVS)
+基底文字 + 異体字選択子の並びに、専用のグリフを割り当てる。`cmap` の **Format 14**（Unicode Variation Sequences）で書き出す。リガチャーと同じフェーズ（Step 6 の後半の PR）で扱う。
+* **選択子**: SVS = `U+FE00..U+FE0F`（VS1〜VS16）、IVS = `U+E0100..U+E01EF`（VS17〜VS256）。基底文字は Unicode スカラ値で、選択子自身ではない。標準化された組（`StandardizedVariants.txt`・Adobe-Japan1 等の IVS コレクション）に**限定しない**（フォントとしては任意の組を持てる）。
+* **データ形式（フォーマット 1.3.0、追加のみ）**: 専用のキャンバスのキー `vs:U+8FBB+U+E0101`（基底 + 選択子の正規キー）、`unicode: null`、グリフ名 `uni8FBB_uE0101`、ラベルは基底文字 + 選択子。**キーそのものが対応を表す**ので、合字のような別の規則の配列は持たない。1.2.x からの移行は版の繰り上げのみ。不正なキー（選択子でないものを選択子にした・サロゲート・個数違い）は拒否。
+* **UI**: 合字と同じ開閉セクション形式（「異体字」）。基底文字と選択子（`U+E0101` 表記、または VS 番号 `1〜256`）を入力して追加する（選択子は文字として打てないので、`parseGlyphInput` のコードポイント表記が使える）。**下絵ガイド**: 基底文字の描画（採用中の案）を、1 スロット（横に縮めない）で薄く表示する。送り幅の既定は基底文字の送り幅。
+* **書き出し**: `opentype.js`（2.0.0）は Format 14 を**読めるが書けない**。`buildFont` が異体字のグリフ（`unicode` なし、cmap には入れない）と `(基底, 選択子, グリフ番号)` の一覧を返し、`font.toArrayBuffer()` の**結果のバッファを後処理**して `cmap` に Format 14 のサブテーブル（Platform 0, Encoding 5）を追記する。
+  1. sfnt のテーブルディレクトリを読み、`cmap` を取り出す。
+  2. `cmap` のヘッダーに、新しいエンコーディングレコード `(0, 5, offset)` を (platformID, encodingID) の昇順の位置へ差し込む。**ヘッダーが 8 バイト伸びるので、既存のレコードの offset を +8 する**。
+  3. Format 14 のサブテーブル（format = 14, length, numVarSelectorRecords、選択子ごとのレコード `varSelector (uint24)` / `defaultUVSOffset = 0` / `nonDefaultUVSOffset`、Non-Default UVS テーブル = `numUVSMappings` + `(unicodeValue uint24, glyphID uint16)` を基底文字の昇順）を `cmap` の末尾に置く。選択子の昇順。4 バイトにパディング。
+  4. `cmap` の長さが変わるので、**ファイルを組み直す**（ディレクトリの offset / length、後続のテーブルの offset、`cmap` のチェックサム、`head.checkSumAdjustment` = 0xB1B0AFBA − 全体の和）。
+  5. **検証**: `opentype.js` で読み戻し、`font.tables.cmap.varSelectorList[選択子].nonDefaultUVS.uvsMappings[基底].glyphID` が異体字のグリフであること、`stringToGlyphs(基底 + 選択子)` が異体字のグリフを返すこと（`opentype.js` のシェーパーは異体字シーケンスに対応している）、独立した小さなリーダーでも同じ内容を読めること、チェックサムが検証を通ること（全体の和 = 0xB1B0AFBA）、既存の cmap サブテーブル（Format 4 / 12）が壊れていないこと、非 BMP・合字との併用。
+  - `buildFont().font.toArrayBuffer()` は後処理の前のバッファなので、書き出しの入口は後処理つきの `BuiltFont.toArrayBuffer()` にそろえる（スタジオの `exportOtf` と「読み戻して確認」も同じ入口を使う）。
+* **範囲外**: Default UVS テーブル（基底の既定のグリフをそのまま使う組）は作らない（すべて Non-Default で、異体字ごとに専用のグリフを持つ）。
+
 ### 3.4 ペンプリセット管理 (`presets.ts`, `presetStorage.ts`)
 * **標準4プリセット**（Velvet / Rococo / Meteor / Cobalt、ID 1〜4）は**削除・上書き不可**で保護する。ID を直接指定しても消えない・置換されない（Lean 定理11・13）。
 * **カスタムペンプリセット**: ユーザーが詳細係数を編集し、**名前を付けて保存・上書き・削除・呼び出し**できる。

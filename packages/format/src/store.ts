@@ -4,6 +4,9 @@ import { insertAt, removeAt, updateOptionsById } from './strokeList';
 import { popLast, purgeGlyph as purgeGlyphList, restoreVariant as restoreVariantBox, softDeleteOne, softDeleteVariantSafe } from './trash';
 import { NOTDEF_KEY, glyphKey, isLigatureSequence, isUnicodeScalar, ligaKey, parseLigaKey } from './unicode';
 
+/** 送り幅の上限 (EM 1000 基準)。合字の横長のグリフでも足りる大きさ */
+export const MAX_ADVANCE_WIDTH = 4000;
+
 export interface StrokeInput {
   /** 描いたときに選んだプリセット名 (由来の表示用) */
   preset: string;
@@ -143,6 +146,20 @@ export class ProjectStore {
     const seq = parseLigaKey(key);
     if (seq && !this.ligatures.some((r) => ligaKey(r.sequence) === key)) this.#setLigatures([...this.ligatures, { sequence: seq, target: key }]);
     this.#notify('restoreGlyph');
+    return true;
+  }
+
+  /**
+   * 文字の送り幅 (advanceWidth, EM 1000 基準) を変える。整数に丸め、0〜MAX_ADVANCE_WIDTH に収める。
+   * 変わらない・存在しない・非有限なら false。Undo 履歴には載せない (文字の属性)。
+   */
+  setAdvanceWidth(key: string, width: number): boolean {
+    const c = this.#project.canvases[key];
+    if (!c || !Number.isFinite(width)) return false;
+    const w = Math.min(Math.max(Math.round(width), 0), MAX_ADVANCE_WIDTH);
+    if (w === c.advanceWidth) return false;
+    this.#setCanvas(key, { ...c, advanceWidth: w });
+    this.#notify('setAdvanceWidth');
     return true;
   }
 

@@ -195,6 +195,9 @@ button, input { font: inherit; color: inherit; }
 .liga-toggle { color: var(--text-sub); font-size: 13px; }
 .liga-form { display: grid; gap: 8px; margin: 4px var(--row-pad-x) 8px; }
 .liga-row .row-main { font-size: 15px; }
+.guide-advance { stroke: rgb(var(--accent-pop-rgb) / 0.75); stroke-width: 1.5; stroke-dasharray: 8 5; fill: none; }
+.guide-advance.is-over { stroke-dasharray: 2 4; }
+.guide-advance-label { fill: rgb(var(--accent-pop-rgb) / 0.95); font-size: 22px; font-weight: 600; paint-order: stroke; stroke: rgb(255 255 255 / 0.8); stroke-width: 4px; }
 .underlay-path { fill: rgb(70 100 150 / 0.13); stroke: none; }
 .underlay-split { stroke: rgb(70 100 150 / 0.3); stroke-width: 1; stroke-dasharray: 4 4; }
 .trash { margin-top: 12px; padding-top: 4px; }
