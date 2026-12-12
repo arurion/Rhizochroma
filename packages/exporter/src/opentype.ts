@@ -16,6 +16,7 @@ import {
   type Project,
 } from '@rhizochroma/format';
 import * as otNamespace from 'opentype.js';
+import { resolveFontNames } from './fontNames';
 import { hintCommands, type HintCommand, type HintOptions } from './hinting';
 import { strokeOutline } from './svg';
 
@@ -142,8 +143,11 @@ export function defaultNotdefPath(m: FontMetrics, advance: number): InstanceType
 const VALID_GLYPH_NAME = /^[A-Za-z_][A-Za-z0-9_.]{0,62}$/;
 
 export interface FontBuildOptions {
+  /** ファミリー名 (日本語可。英語名・PostScript 名は ASCII に整え、元の名前は日本語の name レコードに書く) */
   familyName?: string;
   styleName?: string;
+  /** PostScript 名 (省略・無効なら ファミリー名-スタイル名 から作る。常に ASCII に整える) */
+  postScriptName?: string;
   /** ストロークが無い文字も (空のグリフとして) 含める。既定 false */
   includeEmpty?: boolean;
   /**
@@ -275,14 +279,26 @@ export function buildFont(project: Project, opts: FontBuildOptions = {}): BuiltF
     glyphs.push(new ot.Glyph({ name, advanceWidth: Math.round(canvas.advanceWidth * scale), path: canvasToFontPath(canvas, m, hint) }));
   }
 
+  // 名前: 英語名と PostScript 名は ASCII に整える (日本語のままだと OTS が CFF の Name INDEX で拒否する)。
+  // 日本語などの元のファミリー名は、name テーブルの日本語 (ja) レコードとして残す。
+  const names = resolveFontNames({ family: opts.familyName ?? project.metadata.title, style: opts.styleName, postScriptName: opts.postScriptName });
   const font = new ot.Font({
-    familyName: opts.familyName ?? (project.metadata.title.trim() || 'Rhizochroma Font'),
-    styleName: opts.styleName ?? 'Regular',
+    familyName: names.familyEn,
+    styleName: names.styleName,
+    fullName: names.fullNameEn,
+    postScriptName: names.postScriptName,
     unitsPerEm: m.unitsPerEm,
     ascender: m.ascender,
     descender: m.descender,
     glyphs,
   });
+  if (names.familyLocal !== null) {
+    for (const platform of ['windows', 'unicode'] as const) {
+      const table = font.names[platform] as unknown as Record<string, Record<string, string>>;
+      table.fontFamily!.ja = names.familyLocal;
+      table.fullName!.ja = `${names.familyLocal} ${names.styleName}`;
+    }
+  }
 
   // 合字 (GSUB LookupType 4)。規則 = プロジェクトの ligatures + 規則の無い専用グリフ (保険)
   const rules = new Map<string, LigatureRule>();
