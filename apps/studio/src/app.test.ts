@@ -681,6 +681,39 @@ describe('Studio (スモーク: 実際にマウントして操作する)', () =>
     expect(ctrl.trashedGlyphs().map((g) => g.key)).toContain('liga:U+3088+U+308A');
   });
 
+  it('試し打ち: 設定モーダルで入力すると、文字ごとのグリフ (合字・.notdef) が出る。入力を消すと消える', async () => {
+    const line = (x: number) => Array.from({ length: 8 }, (_, i) => ({ x: x + i * 40, y: 300, t: i * 10 }));
+    ctrl.addGlyphs('よ');
+    ctrl.commitStroke(line(100), 1000);
+    ctrl.addGlyphs('り');
+    ctrl.commitStroke(line(100), 1000);
+    ctrl.addLigature('より');
+    ctrl.commitStroke(line(100), 1000);
+    Array.from(root.querySelectorAll<HTMLButtonElement>('button.btn')).find((b) => b.textContent?.includes('詳細設定'))!.click();
+    const modal = q('.modal');
+    const input = modal.querySelector<HTMLInputElement>('input[aria-label="試し打ちのテキスト"]')!;
+    const wait = () => new Promise((r) => setTimeout(r, 330));
+    const rows = () => Array.from(modal.querySelectorAll<HTMLElement>('.trial .check-row'));
+    input.value = 'よりあU+3044';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await wait();
+    expect(modal.querySelector('.trial-view')!.textContent).toBe('よりあい'); // コードポイント表記は文字になる
+    expect(rows().map((r) => [r.querySelector('.glyph-char')!.textContent, r.querySelector('.row-main')!.textContent, r.querySelector('.row-sub')!.textContent])).toEqual([
+      ['より', 'uni3088_uni308A', '合字'],
+      ['あ', '.notdef', '未登録 (.notdef)'],
+      ['い', '.notdef', '未登録 (.notdef)'],
+    ]);
+    expect(rows()[0]!.classList.contains('ok')).toBe(true);
+    expect(rows()[1]!.classList.contains('ng')).toBe(true);
+    expect(modal.querySelector('.trial')!.textContent).toContain('FontFace'); // happy-dom には無いので、表示できない旨が出る (解析は出る)
+
+    input.value = '';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await wait();
+    expect(rows()).toHaveLength(0);
+    expect(modal.querySelector('.trial-view')!.textContent).toBe('');
+  });
+
   it('文字をゴミ箱へ → 左のゴミ箱に出て、復元で戻る。完全削除は確認を出し、キャンセルなら消えない', () => {
     ctrl.addGlyphs('あい');
     expect(root.querySelectorAll('.glyph-row')).toHaveLength(3);
