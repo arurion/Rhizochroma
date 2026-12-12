@@ -178,6 +178,16 @@
 - **既知の制約・割り切り**: ① 文字 (グリフ) の削除はゴミ箱 (PR B) で実装済み。並べ替えは未実装 (SPEC に要件なし)。② ストロークのドラッグ並べ替えは無く、上下ボタンで 1 つずつ動かす。③ 描画中のプレビューは毎フレーム全点から再構築する (数百点までは軽い。長大なストロークでは重くなりうる)。④ `getCoalescedEvents` が無いブラウザでは通常のイベントのみ。⑤ 印刷用 CSS は未対応。
 - **テスト方針**: DOM を使う部分は happy-dom。happy-dom はレイアウトしないので、紙とステージの矩形をテスト内で固定している。`WheelEvent` が `ctrlKey` を無視する、`window.confirm` が無い、既定ビューポートが幅 1024px (= コンパクト判定) などの環境差はテスト側で吸収している。
 
+### 日本語のプロジェクト名で「Invalid font data in ArrayBuffer.」になる不具合の修正 (OTS)
+- **現象 (Android 実機)**: プロジェクト名が日本語 (`プロジェクト32`) のとき、試し打ち・「読み戻して確認」が `Invalid font data in ArrayBuffer.` になる。半角英字 (`Test`) なら正常。
+- **原因 (実物の OTS で再現・確定)**: `opentype.js` は PostScript 名の既定を `(familyName + styleName)` の空白除去だけで作るので、日本語がそのまま **CFF の Name INDEX** に入り、Chrome の OTS が `CFF : Failed to parse Name INDEX data` で拒否する。
+- **修正** (`exporter/src/fontNames.ts`, `buildFont` に統合):
+  - **PostScript 名** (`sanitizePostScriptName`): 印字可能な ASCII (33〜126) から禁止記号 `[](){}<>/%` と空白を除き、63 文字まで。**英数字が 1 つも残らなければ** (空・記号だけ・`手書き体-標準` から `-` だけが残る等) `RhizochromaFont` へフォールバック。
+  - **英語名** (`asciiName` / `resolveFontNames`): 印字可能な ASCII だけ。**英字を 1 つ以上含まなければ**フォールバック `Rhizochroma Font` (`プロジェクト32` から `32` だけが残る断片を使わない)。63 文字まで。PostScript 名の既定は `Family-Style` (`Font2-Regular` のように空白なし)。
+  - **日本語のファミリー名は捨てない**: `name` テーブルの日本語 (ja, Windows LCID 1041) レコードとして `fontFamily` / `fullName` に書く (windows / unicode プラットフォーム。mac は英語名のみ)。
+  - `FontBuildOptions` に `postScriptName` を追加 (指定しても必ず ASCII に整える)。
+- **検証**: 単体テスト (`fontNames.test.ts`) は、悪い名前 9 種で **.otf のバイナリから CFF の Name INDEX を直接読んで**、有効な PostScript 名であることを確認する。加えて、**実物の OTS** で検証した (修正前は日本語・混在名が拒否、修正後は 8/8 受理。**合字 (GSUB)・非 BMP・ヒンティング入りのフォントも受理される**ことも確認)。OTS を手元で回す方法: `pip install opentype-sanitizer fonttools --break-system-packages` →  `import ots; ots.sanitize(in, out, capture_output=True, check=True)` (拒否されると例外にエラー文が入る)。**書き出しを変えたら、OTS で検証すること** (Chrome は厳格で、opentype.js の出力をそのまま通すとは限らない)。
+
 ### 囲み文字 (自己交差する一筆書き) の後半が消えるバグの修正 (`removeInvertedLoops`)
 - **現象**: Cobalt ペンで「縦線 → 左下へ回る → 最初の線と交差して右へ抜ける」小さな囲み文字を描くと、`rawPoints` は右 (X = 602) まで正常なのに、確定時の `cachedOutline` は X = 549 より右の後半が丸ごと消えた (実測: 98 頂点中 68 頂点・約 154×125 EM)。
 - **原因**: `removeInvertedLoops` が「`signedArea(loop)` が全体と逆符号で面積比 ≤ 0.1」だけで切り落としていた。交差する囲み文字では、交点から先のループに外周 (負の面積) と結び目の穴 (正の面積) が両方入って**符号付き面積が相殺**し、見かけの面積比が 6.2% になって「小さな逆ループ」と誤判定された。

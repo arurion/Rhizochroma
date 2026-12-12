@@ -44,6 +44,18 @@ declare module 'opentype.js' {
     ascender: number;
     descender: number;
     glyphs: Glyph[];
+    /** 省略すると `familyName styleName` */
+    fullName?: string;
+    /** 省略すると空白を除いた `familyName + styleName`。CFF の Name INDEX にも入るので ASCII でなければならない */
+    postScriptName?: string;
+    version?: string;
+    designer?: string;
+    manufacturer?: string;
+    license?: string;
+    copyright?: string;
+    description?: string;
+    /** OS/2 の usWeightClass (100〜900) */
+    weightClass?: number;
   }
   export class Font {
     constructor(options: FontOptions);
@@ -56,6 +68,8 @@ declare module 'opentype.js' {
     toArrayBuffer(): ArrayBuffer;
     substitution: Substitution;
     tables: Record<string, unknown>;
+    /** 名前 (プラットフォームごと。キー = 名前の種類、値 = 言語 → 文字列) */
+    names: Record<string, unknown>;
     /** 文字列 → グリフ列 (GSUB の合字を適用する) */
     stringToGlyphs(text: string, options?: { features?: Record<string, boolean> }): Glyph[];
   }
