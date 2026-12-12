@@ -42,13 +42,13 @@ import {
   isLigaKey,
   ligaKey,
   parseGlyphKey,
+  parseGlyphInput,
   parseLigaKey,
   parseProject,
   presetToStrokeOptions,
   savePresetAs,
   savePresetLibrary,
   serializeProject,
-  splitScalars,
   uniqueScalars,
   type AutosaveBackend,
   type Canvas,
@@ -293,7 +293,7 @@ export class StudioController {
    * ゴミ箱にある文字は、削除前の内容ごと復元する。
    */
   addGlyphs(text: string): { added: number[]; existing: number[]; restored: number[]; invalid: string[] } {
-    const { scalars, invalid } = splitScalars(text);
+    const { scalars, invalid } = parseGlyphInput(text);
     const added: number[] = [];
     const existing: number[] = [];
     const restored: number[] = [];
@@ -334,11 +334,11 @@ export class StudioController {
    * 成功 (と、同じ構成文字が既にある場合) は、そのグリフを開く。
    */
   addLigature(text: string, targetText = ''): { ok: true; key: string; created: boolean } | { ok: false; reason: 'invalid' | 'bad-target' | 'exists'; key?: string } {
-    const seq = splitScalars(text.trim());
+    const seq = parseGlyphInput(text.trim());
     if (seq.invalid.length > 0 || seq.scalars.length < 2 || seq.scalars.length > 8) return { ok: false, reason: 'invalid' };
     let targetCp: number | undefined;
     if (targetText.trim() !== '') {
-      const t = splitScalars(targetText.trim());
+      const t = parseGlyphInput(targetText.trim());
       if (t.invalid.length > 0 || t.scalars.length !== 1) return { ok: false, reason: 'bad-target' };
       targetCp = t.scalars[0];
     }
@@ -363,6 +363,27 @@ export class StudioController {
       const c = canvases[glyphKey(cp)];
       return { slot, count: rule.sequence.length, label: String.fromCodePoint(cp), strokes: c && c.deletedAt === null ? activeStrokes(c).filter((s) => s.visible) : [] };
     });
+  }
+
+  // ---- 送り幅 (advanceWidth) ----
+  /** いま開いている文字の送り幅 (EM 1000 基準) */
+  get advanceWidth(): number {
+    return this.currentCanvas.advanceWidth;
+  }
+  setAdvanceWidth(width: number): boolean {
+    return this.#store.setAdvanceWidth(this.#key, width);
+  }
+  /**
+   * 合字 (専用グリフ、または置換先) の送り幅の目安 = 構成文字それぞれの送り幅の合計 (未作成の文字は 1 em)。
+   * 合字でなければ null。
+   */
+  suggestedAdvance(): number | null {
+    const key = this.#key;
+    const own = parseLigaKey(key);
+    const seq = own ?? this.#store.ligatures.find((r) => r.target === key)?.sequence;
+    if (!seq) return null;
+    const canvases = this.#store.project.canvases;
+    return seq.reduce((sum, cp) => sum + (canvases[glyphKey(cp)]?.advanceWidth ?? 1000), 0);
   }
 
   trashGlyph(key: string): boolean {

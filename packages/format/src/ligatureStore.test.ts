@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { activeStrokes, createProject } from './schema';
 import { parseProject, serializeProject } from './serializer';
-import { ProjectStore } from './store';
+import { MAX_ADVANCE_WIDTH, ProjectStore } from './store';
 import { rng, strokeInput } from './testUtil';
 import { ligaKey } from './unicode';
 
@@ -107,5 +107,35 @@ describe('ProjectStore: 合字', () => {
     expect(back.warnings).toEqual([]);
     expect(back.value.ligatures).toEqual(s.ligatures);
     expect(activeStrokes(back.value.canvases['liga:U+3088+U+308A']!)).toHaveLength(1);
+  });
+});
+
+describe('ProjectStore: 送り幅 (advanceWidth)', () => {
+  it('整数に丸めて 0〜MAX_ADVANCE_WIDTH に収める。変わらない・存在しない・非有限は false。購読者へ通知する', () => {
+    const s = newStore();
+    const key = s.ensureGlyph(0x3042);
+    const reasons: string[] = [];
+    s.subscribe((_p, r) => reasons.push(r));
+    expect(s.setAdvanceWidth(key, 640.6)).toBe(true);
+    expect(s.getCanvas(key)!.advanceWidth).toBe(641);
+    expect(reasons).toContain('setAdvanceWidth');
+    expect(s.setAdvanceWidth(key, 641)).toBe(false); // 変わらない
+    expect(s.setAdvanceWidth(key, -50)).toBe(true);
+    expect(s.getCanvas(key)!.advanceWidth).toBe(0);
+    expect(s.setAdvanceWidth(key, 99999)).toBe(true);
+    expect(s.getCanvas(key)!.advanceWidth).toBe(MAX_ADVANCE_WIDTH);
+    expect(s.setAdvanceWidth(key, Number.NaN)).toBe(false);
+    expect(s.setAdvanceWidth('U+FFFF', 500)).toBe(false);
+  });
+
+  it('保存 → 読み込みで保たれる (合字の専用グリフも)', () => {
+    const s = newStore();
+    const key = s.ensureGlyph(0x3042);
+    s.setAdvanceWidth(key, 720);
+    s.addLigature(YORI);
+    s.setAdvanceWidth('liga:U+3088+U+308A', 1850);
+    const back = parseProject(serializeProject(s.project));
+    expect(back.ok && back.value.canvases[key]!.advanceWidth).toBe(720);
+    expect(back.ok && back.value.canvases['liga:U+3088+U+308A']!.advanceWidth).toBe(1850);
   });
 });

@@ -192,8 +192,52 @@ describe('Studio (スモーク: 実際にマウントして操作する)', () =>
     expect(ctrl.pen.baseWidth).toBe(6);
   });
 
-  it('作業パネルには詳細係数のスライダーが無い (太さと手ブレ補正の 2 本だけ。SPEC §5.3)', () => {
-    expect(root.querySelectorAll('.pane-right .slider')).toHaveLength(2);
+  it('作業パネルには、ペンの詳細係数のスライダーが無い (ペンは太さと手ブレ補正の 2 本だけ。ほかは文字の送り幅。SPEC §5.3)', () => {
+    const sliders = Array.from(root.querySelectorAll('.pane-right .slider'));
+    expect(sliders).toHaveLength(3);
+    expect(sliders.map((el) => el.closest('.group')!.querySelector('.group-title')!.textContent)).toEqual(['ペン', 'ペン', '送り幅']);
+  });
+
+  it('送り幅: スライダーで変えると文字の送り幅になり、キャンバスの右端ガイド線が動く。1000 を超えると枠の端に寄せる', async () => {
+    ctrl.addGlyphs('あ');
+    const flush = () => new Promise((r) => setTimeout(r, 40));
+    await flush();
+    const line = () => root.querySelector<SVGLineElement>('.guide-advance');
+    expect(line()!.getAttribute('x1')).toBe('1000'); // 既定は 1 em
+    expect(root.querySelector('.guide-advance-label')!.textContent).toBe('送り幅 1000');
+    const group = Array.from(root.querySelectorAll<HTMLElement>('.pane-right .group')).find((g) => g.querySelector('.group-title')?.textContent === '送り幅')!;
+    const input = group.querySelector<HTMLInputElement>('input[type="range"]')!;
+    input.value = '600';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(ctrl.advanceWidth).toBe(600);
+    await flush();
+    expect(line()!.getAttribute('x1')).toBe('600');
+    expect(line()!.classList.contains('is-over')).toBe(false);
+    ctrl.setAdvanceWidth(1400);
+    await flush();
+    expect(line()!.getAttribute('x1')).toBe('1000');
+    expect(line()!.classList.contains('is-over')).toBe(true);
+    expect(root.querySelector('.guide-advance-label')!.textContent).toContain('枠の外');
+    // 文字ごとに持つ: 別の文字へ移ると、その文字の値になる
+    ctrl.addGlyphs('い');
+    await flush();
+    expect(ctrl.advanceWidth).toBe(1000);
+    expect(line()!.getAttribute('x1')).toBe('1000');
+  });
+
+  it('送り幅: 合字では「構成文字の合計に合わせる」ボタンが出て、押すと合計になる。通常の文字では出ない', () => {
+    ctrl.addGlyphs('よ');
+    ctrl.setAdvanceWidth(700);
+    ctrl.addGlyphs('り');
+    ctrl.setAdvanceWidth(500);
+    const sumBtn = () => Array.from(root.querySelectorAll<HTMLButtonElement>('.pane-right .btn')).find((b) => b.textContent?.includes('構成文字の合計'))!;
+    expect(sumBtn().hidden).toBe(true);
+    ctrl.addLigature('より');
+    expect(sumBtn().hidden).toBe(false);
+    expect(sumBtn().disabled).toBe(false);
+    sumBtn().click();
+    expect(ctrl.advanceWidth).toBe(1200);
+    expect(sumBtn().disabled).toBe(true); // すでに合計と同じ
   });
 
   it('詳細設定: 標準プリセットでは「上書き」「削除」が出ない。保存すると出て、削除もできる', () => {

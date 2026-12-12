@@ -191,3 +191,14 @@ describe('buildFont: 合字 (GSUB LookupType 4 / liga)', () => {
     void createCanvasForCodePoint;
   });
 });
+
+describe('buildFont: 送り幅 (advanceWidth)', () => {
+  it('文字ごとの送り幅が .otf の advanceWidth になる (読み戻しでも同じ)', () => {
+    const p = projectWith([YO, RI]);
+    p.canvases[glyphKey(YO)]!.advanceWidth = 720;
+    p.canvases[glyphKey(RI)]!.advanceWidth = 1340;
+    const { font } = read(p);
+    expect(font.charToGlyph('よ').advanceWidth).toBe(720);
+    expect(font.charToGlyph('り').advanceWidth).toBe(1340);
+  });
+});

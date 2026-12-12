@@ -111,6 +111,61 @@ export function splitScalars(text: string): { scalars: number[]; invalid: string
   return { scalars, invalid };
 }
 
+/** 範囲指定 (`U+3041..U+3096`) で展開してよい最大の件数 */
+export const MAX_RANGE_EXPANSION = 4096;
+
+/** 表記の直後の条件: 末尾・英数字以外・次の表記の始まり。`0xdog` のような普通の文字列を表記と誤認しないため。 */
+const TOKEN_END = '(?=$|[^0-9A-Za-z]|U\\+|0x)';
+const HEX_TOKEN = new RegExp(`^(?:U\\+|0x)([0-9A-Fa-f]+)${TOKEN_END}`, 'i');
+const RANGE_TAIL = new RegExp(`^\\.\\.(?:U\\+|0x)?([0-9A-Fa-f]+)${TOKEN_END}`, 'i');
+const SEPARATORS = /^[\s,;、，]+/;
+
+/**
+ * 文字追加欄の入力を、コードポイントの並びにする。`splitScalars` に加えて、16 進のコードポイント表記も認識する:
+ *   - `U+3042` / `u+10ffff` / `0x20BB7` (接頭辞は大文字小文字を区別しない)
+ *   - 範囲 `U+3041..U+3043` (後ろの接頭辞は省略可。`U+3041..3043`)。展開は MAX_RANGE_EXPANSION 件まで
+ *   - 表記どうし・表記の後ろの区切り (空白・`,`・`;`・`、`) は読み飛ばす
+ * 表記でないものは文字そのもの。単独の `U` や `0`、`0xdog` のように表記として終わらないものも文字として扱う。
+ * 単独サロゲート (U+D800..U+DFFF) と U+10FFFF 超えは無効として invalid に返す (範囲の内側のサロゲートは読み飛ばす)。
+ */
+export function parseGlyphInput(text: string): { scalars: number[]; invalid: string[] } {
+  const scalars: number[] = [];
+  const invalid: string[] = [];
+  let i = 0;
+  while (i < text.length) {
+    const rest = text.slice(i);
+    const m = HEX_TOKEN.exec(rest);
+    if (m) {
+      let consumed = m[0].length;
+      const lo = hexValue(m[1]!);
+      const r = RANGE_TAIL.exec(rest.slice(consumed));
+      if (r) {
+        const hi = hexValue(r[1]!);
+        consumed += r[0].length;
+        const shown = rest.slice(0, consumed);
+        if (!isUnicodeScalar(lo) || !isUnicodeScalar(hi) || lo > hi || hi - lo + 1 > MAX_RANGE_EXPANSION) invalid.push(shown);
+        else for (let cp = lo; cp <= hi; cp++) if (isUnicodeScalar(cp)) scalars.push(cp);
+      } else if (isUnicodeScalar(lo)) scalars.push(lo);
+      else invalid.push(rest.slice(0, consumed));
+      i += consumed;
+      const sep = SEPARATORS.exec(text.slice(i));
+      if (sep) i += sep[0].length;
+      continue;
+    }
+    const cp = text.codePointAt(i)!;
+    const ch = String.fromCodePoint(cp);
+    if (isUnicodeScalar(cp)) scalars.push(cp);
+    else invalid.push(ch);
+    i += ch.length;
+  }
+  return { scalars, invalid };
+}
+
+/** 16 進の文字列を数値にする。桁が多すぎるもの (U+10FFFF を超える) は Infinity (無効) にする。 */
+function hexValue(hex: string): number {
+  return hex.length > 8 ? Infinity : parseInt(hex, 16);
+}
+
 /** 重複を除き、最初の出現順を保つ。 */
 export function uniqueScalars(scalars: readonly number[]): number[] {
   return [...new Set(scalars)];

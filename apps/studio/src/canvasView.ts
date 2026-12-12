@@ -292,6 +292,16 @@ export class CanvasView {
       this.#guides.append(g);
       if (u.slot > 0) this.#guides.append(svgEl('line', { class: 'underlay-split', x1: (1000 * u.slot) / u.count, y1: 0, x2: (1000 * u.slot) / u.count, y2: 1000, 'vector-effect': 'non-scaling-stroke' }));
     }
+    // 送り幅の右端ガイド線 (EM の枠と同じ表示の切り替えに従う)。1000 を超えるときは枠の右端に寄せて、はみ出しを示す
+    if (p.guideEm) {
+      const aw = this.#ctrl.advanceWidth;
+      const over = aw > 1000;
+      const x = Math.min(Math.max(aw, 0), 1000);
+      this.#guides.append(svgEl('line', { class: `guide-advance${over ? ' is-over' : ''}`, x1: x, y1: 0, x2: x, y2: 1000, 'vector-effect': 'non-scaling-stroke' }));
+      const label = svgEl('text', { class: 'guide-advance-label', x: Math.max(x - 8, 8), y: 30, 'text-anchor': 'end' });
+      label.textContent = `送り幅 ${aw}${over ? ' (枠の外)' : ''}`;
+      this.#guides.append(label);
+    }
     for (const g of shapes) {
       const common = { class: `guide guide-${g.id}`, 'vector-effect': 'non-scaling-stroke' };
       this.#guides.append(

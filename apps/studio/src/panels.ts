@@ -28,7 +28,7 @@ export function createLeftPane(ctrl: StudioController, helpers: PaneHelpers): Pa
   const input = h('input', {
     class: 'text-input',
     type: 'text',
-    placeholder: '追加する文字 (例: あ𠮷)',
+    placeholder: '追加する文字 (例: あ𠮷 / U+3042 / 0x20BB7 / U+3041..U+3043)',
     'aria-label': '追加する文字',
     autocomplete: 'off',
     autocapitalize: 'off',
@@ -68,7 +68,7 @@ export function createLeftPane(ctrl: StudioController, helpers: PaneHelpers): Pa
   // ---- 合字 (OpenType liga): ゴミ箱と同じ開閉セクション。2〜8 文字の並びを 1 つのグリフにする ----
   const ligaCount = h('span', { class: 'row-sub' });
   const ligaToggle = h('button', { class: 'row liga-toggle', type: 'button', 'aria-expanded': 'false' }, icon('liga'), h('span', { class: 'row-main' }, '合字'), ligaCount);
-  const seqInput = h('input', { class: 'text-input', type: 'text', placeholder: '構成する文字 (2〜8 文字。例: より)', 'aria-label': '合字の構成文字', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
+  const seqInput = h('input', { class: 'text-input', type: 'text', placeholder: '構成する文字 (2〜8 文字。例: より / U+3088 U+308A)', 'aria-label': '合字の構成文字', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
   const targetInput = h('input', { class: 'text-input', type: 'text', placeholder: '置換先の既存の文字 (省略可。例: ゟ)', 'aria-label': '合字の置換先の文字', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
   const ligaStatus = h('p', { class: 'hint', 'aria-live': 'polite' });
   const ligaForm = h('form', { class: 'liga-form' }, seqInput, targetInput, h('button', { class: 'btn btn-primary', type: 'submit' }, icon('plus'), h('span', null, '合字を追加')));
@@ -278,6 +278,27 @@ export function createRightPane(ctrl: StudioController, helpers: PaneHelpers): P
     const v = ctrl.createWeightVariant('light');
     helpers.toast(`「${v.name}」を作りました`);
   });
+  // 送り幅: 文字ごとの横幅 (次の文字までの間隔)。合字では、構成文字の送り幅の合計に合わせるボタンも出す
+  const advance = slider({
+    label: '送り幅',
+    min: 0,
+    max: 3000,
+    step: 10,
+    value: ctrl.advanceWidth,
+    format: (v) => `${formatNumber(v)}`,
+    onInput: (v) => ctrl.setAdvanceWidth(v),
+  });
+  const advanceSum = textButton('構成文字の合計に合わせる', () => {
+    const w = ctrl.suggestedAdvance();
+    if (w !== null && ctrl.setAdvanceWidth(w)) helpers.toast(`送り幅を ${w} にしました`);
+  });
+  const syncAdvance = (): void => {
+    advance.set(ctrl.advanceWidth);
+    const s = ctrl.suggestedAdvance();
+    advanceSum.hidden = s === null;
+    advanceSum.disabled = s === null || s === ctrl.advanceWidth;
+  };
+
   const strokeTitle = h('h3', { class: 'group-title' }, '書き順');
   const playBtn = iconButton('play', '書き順を再生', () => helpers.toggleAnimation(), 'play-btn');
   const strokeRows = h('div', { class: 'rows', role: 'list' });
@@ -291,6 +312,7 @@ export function createRightPane(ctrl: StudioController, helpers: PaneHelpers): P
       { class: 'pane-body content' },
       h('section', { class: 'group' }, h('h3', { class: 'group-title' }, 'ペン'), presetRows, width.el, smoothing.el, reset),
       h('section', { class: 'group' }, h('h3', { class: 'group-title' }, '表示'), guidesOn.el, xray.el, stylus.el),
+      h('section', { class: 'group' }, h('h3', { class: 'group-title' }, '送り幅'), advance.el, h('div', { class: 'btn-row' }, advanceSum)),
       h('section', { class: 'group' }, h('div', { class: 'group-head' }, h('h3', { class: 'group-title' }, '案 (書き出されるのは採用中の案)'), h('span', { class: 'head-actions' }, newVariantBtn, dupVariantBtn)), variantRows, h('div', { class: 'btn-row' }, boldBtn, lightBtn)),
       h('section', { class: 'group' }, h('div', { class: 'group-head' }, strokeTitle, playBtn), strokeRows),
       h('div', { class: 'pane-foot' }, textButton('詳細設定', () => helpers.openSettings(), { icon: 'gear' })),
@@ -447,6 +469,7 @@ export function createRightPane(ctrl: StudioController, helpers: PaneHelpers): P
   renderVariants();
   renderStrokes();
   syncPrefs();
+  syncAdvance();
 
   return {
     el,
@@ -465,6 +488,7 @@ export function createRightPane(ctrl: StudioController, helpers: PaneHelpers): P
         if (reason === 'glyph' || reason === 'project') renamingVariantId = null;
         renderVariants();
         renderStrokes();
+        syncAdvance();
       }
       if (reason === 'selection' || reason === 'hover' || reason === 'stroke' || reason === 'sketch' || reason === 'pathedit') syncStrokeClasses();
       if (reason === 'prefs' || reason === 'project') syncPrefs();
