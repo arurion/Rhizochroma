@@ -6,6 +6,9 @@ import { inputScale, screenWidthToEm } from './scale';
 import { sampleCenterline } from './spline';
 import type { PathCommand, RawPoint, StrokeOptions } from './types';
 
+/** 切り落としてよい裏返りループの大きさ = 最大線幅 × この倍率 */
+export const LOOP_SIZE_PER_WIDTH = 4;
+
 export interface BuildOutlineOptions extends ComputeWidthsOptions {
   /** true で確定後の輪郭を最小点数に簡略化する (既定 false) */
   simplify?: boolean;
@@ -37,5 +40,7 @@ export function buildStrokeOutline(
   const widthsEm = widthsPx.map((w) => screenWidthToEm(w, options.canvasPx));
   const centerline = sampleCenterline(centerEm, widthsEm);
   const outline = buildOutline(centerline.points, centerline.widths);
-  return opts.simplify ? simplifyOutline(outline, options.simplifyTolerance) : outline;
+  // 裏返りループとして切ってよい大きさは、オフセットで生じるものなので最大線幅の数倍まで (それより大きいのは本物の形)
+  const maxLoopSize = LOOP_SIZE_PER_WIDTH * Math.max(...widthsEm);
+  return opts.simplify ? simplifyOutline(outline, options.simplifyTolerance, { maxLoopSize }) : outline;
 }

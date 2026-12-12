@@ -221,6 +221,11 @@ function backwardTangent(pts: readonly Point[], minDist: number): Point {
 export interface FitOptions {
   /** コーナーとみなす進行方向の折れ角 [度] (既定 55) */
   cornerAngleDeg?: number;
+  /**
+   * 裏返りループとして切り落としてよい大きさの上限 [EM] (外接矩形の長い方の辺)。ストローク幅の数倍を渡す。
+   * 省略すると大きさは制限しない (頂点数・周長の制限は常に効く)。
+   */
+  maxLoopSize?: number;
 }
 
 function dedupeClosed(points: readonly Point[]): Point[] {
@@ -389,5 +394,5 @@ export function simplifyOutline(cmds: readonly PathCommand[], tolerance: number,
   if (!first || first.type !== 'M' || !last || last.type !== 'Z') return cmds.slice();
   // 太字化などで輪郭が裏返ってできた逆向きの小ループを取り除いてから、フィッティングする。
   // (フィッティング後の再チェック・再フィットは、輪郭を許容誤差以上に動かすことがあったため行わない。HANDOFF 参照)
-  const polygon = removeInvertedLoops(flattenOutline(cmds, Math.max(Math.min(tolerance, 2), 0.25)));
+  const polygon = removeInvertedLoops(flattenOutline(cmds, Math.max(Math.min(tolerance, 2), 0.25)), 64, 0.1, { maxSize: opts.maxLoopSize });
   return fitClosedPolygon(polygon, tolerance, opts);}
