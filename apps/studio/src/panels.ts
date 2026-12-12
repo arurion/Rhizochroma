@@ -65,19 +65,75 @@ export function createLeftPane(ctrl: StudioController, helpers: PaneHelpers): Pa
     trashRows.hidden = !open;
     trashToggle.setAttribute('aria-expanded', String(open));
   });
+  // ---- 合字 (OpenType liga): ゴミ箱と同じ開閉セクション。2〜8 文字の並びを 1 つのグリフにする ----
+  const ligaCount = h('span', { class: 'row-sub' });
+  const ligaToggle = h('button', { class: 'row liga-toggle', type: 'button', 'aria-expanded': 'false' }, icon('liga'), h('span', { class: 'row-main' }, '合字'), ligaCount);
+  const seqInput = h('input', { class: 'text-input', type: 'text', placeholder: '構成する文字 (2〜8 文字。例: より)', 'aria-label': '合字の構成文字', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
+  const targetInput = h('input', { class: 'text-input', type: 'text', placeholder: '置換先の既存の文字 (省略可。例: ゟ)', 'aria-label': '合字の置換先の文字', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
+  const ligaStatus = h('p', { class: 'hint', 'aria-live': 'polite' });
+  const ligaForm = h('form', { class: 'liga-form' }, seqInput, targetInput, h('button', { class: 'btn btn-primary', type: 'submit' }, icon('plus'), h('span', null, '合字を追加')));
+  const ligaRows = h('div', { class: 'rows', role: 'list' });
+  const ligaBody = h('div', { class: 'liga-body', hidden: true }, ligaForm, ligaStatus, ligaRows);
+  ligaToggle.addEventListener('click', () => {
+    const open = ligaBody.hidden;
+    ligaBody.hidden = !open;
+    ligaToggle.setAttribute('aria-expanded', String(open));
+  });
+  ligaForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const r = ctrl.addLigature(seqInput.value, targetInput.value);
+    if (r.ok) {
+      helpers.toast(r.created ? `合字「${seqInput.value.trim()}」を追加しました。キャンバスに描いてください` : `合字「${seqInput.value.trim()}」を追加しました (既存の文字を置換先にしました)`);
+      seqInput.value = '';
+      targetInput.value = '';
+      ligaStatus.textContent = '';
+      helpers.closeDrawer();
+    } else {
+      ligaStatus.textContent =
+        r.reason === 'exists' ? '同じ並びの合字は追加済みです (開きました)' : r.reason === 'bad-target' ? '置換先は 1 文字で入力してください' : '構成する文字は 2〜8 文字で入力してください';
+      if (r.reason === 'exists') helpers.closeDrawer();
+    }
+  });
+  const renderLigatures = (): void => {
+    clear(ligaRows);
+    const list = ctrl.ligatureEntries();
+    ligaCount.textContent = String(list.length);
+    for (const l of list) {
+      const row = h(
+        'div',
+        { class: 'row has-actions liga-row', role: 'listitem', 'data-target': l.target },
+        h(
+          'button',
+          { class: 'row-hit', type: 'button' },
+          h('span', { class: 'row-main' }, l.label),
+          h('span', { class: 'row-sub' }, `→ ${l.targetLabel}${l.strokeCount > 0 ? ` · ${l.strokeCount} 画` : ''}${l.trashed ? ' · ゴミ箱' : ''}`),
+        ),
+        iconButton('trash', `合字「${l.label}」を外す`, () => {
+          if (ctrl.removeLigature(l.sequence)) helpers.toast(l.own ? `合字「${l.label}」を外しました (描いた内容はゴミ箱にあります)` : `合字「${l.label}」を外しました`);
+        }),
+      );
+      row.querySelector('.row-hit')!.addEventListener('click', () => {
+        ctrl.selectGlyph(l.target);
+        helpers.closeDrawer();
+      });
+      ligaRows.append(row);
+    }
+    if (list.length === 0) ligaRows.append(h('p', { class: 'summary' }, 'まだありません。2 文字以上の並びを、1 つのグリフにできます'));
+  };
+
   const el = h(
     'aside',
     { class: 'pane pane-left glass', 'aria-label': '文字' },
     head('文字', helpers.closeDrawer),
     h('div', { class: 'pane-tools' }, projectBtn, form, status),
-    h('div', { class: 'pane-body content' }, rows, h('div', { class: 'trash' }, trashToggle, trashRows)),
+    h('div', { class: 'pane-body content' }, rows, h('div', { class: 'liga' }, ligaToggle, ligaBody), h('div', { class: 'trash' }, trashToggle, trashRows)),
   );
 
   const renderGlyphs = (): void => {
     clear(rows);
     for (const g of ctrl.glyphEntries()) {
       const selected = g.key === ctrl.currentKey;
-      const isNotdef = g.codePoint === null;
+      const isNotdef = g.kind === 'notdef';
       const row = h(
         'div',
         { class: `row has-actions glyph-row${selected ? ' is-selected' : ''}`, 'data-key': g.key, 'aria-current': selected ? 'true' : null, role: 'listitem' },
@@ -85,7 +141,7 @@ export function createLeftPane(ctrl: StudioController, helpers: PaneHelpers): Pa
           'button',
           { class: 'row-hit', type: 'button' },
           h('span', { class: 'glyph-char' }, isNotdef ? '∅' : g.label),
-          h('span', { class: 'row-main' }, isNotdef ? '.notdef (未定義)' : g.key),
+          h('span', { class: 'row-main' }, isNotdef ? '.notdef (未定義)' : g.kind === 'liga' ? '合字' : g.key),
           h('span', { class: 'row-sub' }, `${g.strokeCount > 0 ? `${g.strokeCount} 画` : ''}${g.variantCount > 1 ? ` · ${g.variantCount} 案` : ''}`),
         ),
         // .notdef は削除できない
@@ -156,6 +212,7 @@ export function createLeftPane(ctrl: StudioController, helpers: PaneHelpers): Pa
 
   renderGlyphs();
   renderTrash();
+  renderLigatures();
   syncProject();
   return {
     el,
@@ -164,6 +221,7 @@ export function createLeftPane(ctrl: StudioController, helpers: PaneHelpers): Pa
       if (reason === 'glyph' || reason === 'project' || reason.startsWith('store:')) {
         renderGlyphs();
         renderTrash();
+        renderLigatures();
       }
     },
   };

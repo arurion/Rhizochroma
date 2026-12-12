@@ -591,6 +591,52 @@ describe('Studio (スモーク: 実際にマウントして操作する)', () =>
     expect(pts().every((p) => typeof p.w === 'number')).toBe(true);
   });
 
+  it('合字: 左ペインの「合字」から追加 → 専用グリフが開き、下絵ガイドに構成文字が並ぶ。外すとゴミ箱へ', async () => {
+    ctrl.addGlyphs('よ');
+    ctrl.commitStroke(Array.from({ length: 8 }, (_, i) => ({ x: 200 + i * 40, y: 300, t: i * 10 })), 1000);
+    const left = q<HTMLElement>('.pane-left');
+    const toggle = left.querySelector<HTMLButtonElement>('.liga-toggle')!;
+    const body = left.querySelector<HTMLElement>('.liga-body')!;
+    expect(body.hidden).toBe(true);
+    toggle.click();
+    expect(body.hidden).toBe(false);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    const seq = left.querySelector<HTMLInputElement>('input[aria-label="合字の構成文字"]')!;
+    const form = left.querySelector<HTMLFormElement>('.liga-form')!;
+    seq.value = 'あ';
+    form.dispatchEvent(new Event('submit', { cancelable: true }));
+    expect(body.textContent).toContain('2〜8 文字');
+    expect(ctrl.ligatureEntries()).toHaveLength(0);
+
+    seq.value = 'より';
+    form.dispatchEvent(new Event('submit', { cancelable: true }));
+    expect(ctrl.currentKey).toBe('liga:U+3088+U+308A');
+    expect(left.querySelectorAll('.liga-row')).toHaveLength(1);
+    expect(left.querySelector('.liga-toggle .row-sub')!.textContent).toBe('1');
+    // 一覧: 専用グリフは「合字」と表示され (.notdef ではない)、ゴミ箱ボタンもある
+    const row = left.querySelector<HTMLElement>('.glyph-row[data-key="liga:U+3088+U+308A"]')!;
+    expect(row.querySelector('.row-main')!.textContent).toBe('合字');
+    expect(row.querySelector('.glyph-char')!.textContent).toBe('より');
+    expect(row.querySelector('.icon-btn')).not.toBeNull();
+    expect(document.querySelector('header, .app-header, h1, .title')?.textContent ?? document.body.textContent).toContain('合字');
+    // 下絵ガイド: 「よ」(描画あり) がスロット 0 に、「り」(未作成) は空
+    await new Promise((r) => setTimeout(r, 40));
+    expect(root.querySelectorAll('.underlay')).toHaveLength(2);
+    expect(root.querySelectorAll('.underlay[data-slot="0"] .underlay-path')).toHaveLength(1);
+    expect(root.querySelectorAll('.underlay[data-slot="1"] .underlay-path')).toHaveLength(0);
+    expect(root.querySelectorAll('.underlay-split')).toHaveLength(1);
+
+    // 同じ並びはもう作らない
+    seq.value = 'より';
+    form.dispatchEvent(new Event('submit', { cancelable: true }));
+    expect(left.querySelectorAll('.liga-row')).toHaveLength(1);
+
+    // 外す → 規則が消え、ゴミ箱に入る
+    btn(left.querySelector<HTMLElement>('.liga-row')!, '合字「より」を外す').click();
+    expect(left.querySelectorAll('.liga-row')).toHaveLength(0);
+    expect(ctrl.trashedGlyphs().map((g) => g.key)).toContain('liga:U+3088+U+308A');
+  });
+
   it('文字をゴミ箱へ → 左のゴミ箱に出て、復元で戻る。完全削除は確認を出し、キャンセルなら消えない', () => {
     ctrl.addGlyphs('あい');
     expect(root.querySelectorAll('.glyph-row')).toHaveLength(3);

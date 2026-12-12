@@ -1,8 +1,8 @@
 import { buildStrokeOutline, sanitizeStrokeOptions, type PathCommand, type RawPoint, type StrokeOptions } from '@rhizochroma/core';
-import { activeVariant, createCanvasForCodePoint, type Canvas, type Project, type Stroke, type Variant } from './schema';
+import { activeVariant, createCanvasForCodePoint, createLigatureCanvas, type Canvas, type LigatureRule, type Project, type Stroke, type Variant } from './schema';
 import { insertAt, removeAt, updateOptionsById } from './strokeList';
 import { popLast, purgeGlyph as purgeGlyphList, restoreVariant as restoreVariantBox, softDeleteOne, softDeleteVariantSafe } from './trash';
-import { NOTDEF_KEY, glyphKey, isUnicodeScalar } from './unicode';
+import { NOTDEF_KEY, glyphKey, isLigatureSequence, isUnicodeScalar, ligaKey, parseLigaKey } from './unicode';
 
 export interface StrokeInput {
   /** 描いたときに選んだプリセット名 (由来の表示用) */
@@ -139,7 +139,74 @@ export class ProjectStore {
     const c = this.#project.canvases[key];
     if (!c || c.deletedAt === null) return false;
     this.#setCanvas(key, { ...c, deletedAt: null });
+    // 合字の専用グリフを戻したときは、規則も (外れていれば) 戻す
+    const seq = parseLigaKey(key);
+    if (seq && !this.ligatures.some((r) => ligaKey(r.sequence) === key)) this.#setLigatures([...this.ligatures, { sequence: seq, target: key }]);
     this.#notify('restoreGlyph');
+    return true;
+  }
+
+  // ---- 合字 (OpenType liga / GSUB LookupType 4)。履歴 (Undo) には載せない (文字の追加と同じ扱い) ----
+
+  /** 合字の規則 (無ければ空) */
+  get ligatures(): readonly LigatureRule[] {
+    return this.#project.ligatures ?? [];
+  }
+
+  #setLigatures(list: LigatureRule[]): void {
+    const { ligatures: _old, ...rest } = this.#project;
+    this.#project = list.length > 0 ? { ...rest, ligatures: list } : rest;
+  }
+
+  /**
+   * 合字を追加する。`targetCp` を省略すると専用の合字グリフ (`liga:…`) を作り、指定すると既存の Unicode グリフ
+   * (無ければ作る。例: より → ゟ U+309F) への置換にする。同じ構成文字の規則が既にあれば作らず、その置換先を返す。
+   */
+  addLigature(
+    sequence: readonly number[],
+    targetCp?: number,
+  ): { ok: true; key: string; created: boolean } | { ok: false; reason: 'invalid' } | { ok: false; reason: 'exists'; key: string } {
+    if (!isLigatureSequence(sequence) || (targetCp !== undefined && !isUnicodeScalar(targetCp))) return { ok: false, reason: 'invalid' };
+    const own = ligaKey(sequence);
+    const existing = this.ligatures.find((r) => ligaKey(r.sequence) === own);
+    if (existing) {
+      if (this.#project.canvases[existing.target]?.deletedAt != null) this.restoreGlyph(existing.target);
+      return { ok: false, reason: 'exists', key: existing.target };
+    }
+    let key: string;
+    let created = false;
+    if (targetCp === undefined) {
+      key = own;
+      const c = this.#project.canvases[key];
+      if (!c) {
+        const vid = this.#project.nextVariantId;
+        this.#project = { ...this.#project, nextVariantId: vid + 1, canvases: { ...this.#project.canvases, [key]: createLigatureCanvas(sequence, vid) } };
+        created = true;
+      } else if (c.deletedAt !== null) {
+        this.restoreGlyph(key); // 規則も戻る
+      }
+    } else {
+      const before = Object.keys(this.#project.canvases).length;
+      key = this.ensureGlyph(targetCp);
+      created = Object.keys(this.#project.canvases).length > before;
+    }
+    if (!this.ligatures.some((r) => ligaKey(r.sequence) === own)) this.#setLigatures([...this.ligatures, { sequence: [...sequence], target: key }]);
+    this.#notify('addLigature');
+    return { ok: true, key, created };
+  }
+
+  /**
+   * 合字の規則を外す。専用グリフはゴミ箱へ移す (ストロークは消えない。戻すと規則も戻る)。
+   * 既存の Unicode グリフへの置換なら、規則だけを外す (そのグリフは残る)。
+   */
+  removeLigature(sequence: readonly number[]): boolean {
+    if (!isLigatureSequence(sequence)) return false;
+    const own = ligaKey(sequence);
+    const rule = this.ligatures.find((r) => ligaKey(r.sequence) === own);
+    if (!rule) return false;
+    this.#setLigatures(this.ligatures.filter((r) => r !== rule));
+    if (rule.target === own) this.softDeleteGlyph(own);
+    this.#notify('removeLigature');
     return true;
   }
 
@@ -151,6 +218,8 @@ export class ProjectStore {
     if (kept.length > 0) return false;
     const { [key]: _removed, ...rest } = this.#project.canvases;
     this.#project = { ...this.#project, canvases: rest };
+    // 完全に消したグリフを置換先にしている規則も外す
+    if (this.ligatures.some((r) => r.target === key)) this.#setLigatures(this.ligatures.filter((r) => r.target !== key));
     for (const k of [...this.#hist.keys()]) if (k.startsWith(`${key}#`)) this.#hist.delete(k);
     this.#notify('purgeGlyph');
     return true;

@@ -191,6 +191,12 @@ button, input { font: inherit; color: inherit; }
 .project-btn { margin-bottom: 8px; border-radius: var(--radius); background: rgb(255 255 255 / 0.6); box-shadow: var(--highlight), 0 0 0 1px var(--edge); font-weight: 600; }
 .row.is-renaming { padding-left: 0; }
 .row.is-renaming .text-input { min-height: 36px; font-size: 15px; margin: 4px 0 4px var(--row-pad-x); }
+.liga { margin-top: 12px; padding-top: 4px; }
+.liga-toggle { color: var(--text-sub); font-size: 13px; }
+.liga-form { display: grid; gap: 8px; margin: 4px var(--row-pad-x) 8px; }
+.liga-row .row-main { font-size: 15px; }
+.underlay-path { fill: rgb(70 100 150 / 0.13); stroke: none; }
+.underlay-split { stroke: rgb(70 100 150 / 0.3); stroke-width: 1; stroke-dasharray: 4 4; }
 .trash { margin-top: 12px; padding-top: 4px; }
 /* ゴミ箱の行は内側に .row-hit (左パディング付き) を持たないので、行自身に左パディングと要素間の余白を持たせる */
 .has-actions.trash-row { padding-left: var(--row-pad-x); gap: 12px; }

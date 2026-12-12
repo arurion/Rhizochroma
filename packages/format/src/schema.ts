@@ -115,6 +115,19 @@ export function createCanvasForCodePoint(cp: number, variantId = 1): Canvas {
   };
 }
 
+/** 合字の専用グリフのキャンバス (`liga:…`、unicode なし)。送り幅の既定は 1 em。 */
+export function createLigatureCanvas(sequence: readonly number[], variantId = 1): Canvas {
+  return {
+    glyphName: ligatureGlyphName(sequence),
+    unicode: null,
+    label: ligatureLabel(sequence),
+    advanceWidth: 1000,
+    deletedAt: null,
+    activeVariantId: variantId,
+    variants: [emptyVariant(variantId)],
+  };
+}
+
 /** 採用中の候補。壊れたデータでも、最初の有効な候補 → 最初の候補の順で必ず 1 つ返す。 */
 export function activeVariant(canvas: Canvas): Variant {
   return (
