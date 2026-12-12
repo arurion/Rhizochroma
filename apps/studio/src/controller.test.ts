@@ -959,3 +959,33 @@ describe('StudioController: コードポイント表記での文字追加', () =
     expect(c.addLigature('U+D800 U+3042')).toEqual({ ok: false, reason: 'invalid' });
   });
 });
+
+describe('StudioController: 試し打ち (trialText)', () => {
+  it('入力 (コードポイント表記も可) を、書き出したフォントを読み戻して解析する: 合字・通常・.notdef・無効な値', () => {
+    const { c } = make();
+    c.addGlyphs('よ');
+    c.commitStroke(raw(), 360);
+    c.addGlyphs('り');
+    c.commitStroke(raw(), 360);
+    c.addLigature('より');
+    c.commitStroke(raw(), 360); // 専用グリフにも描く
+    const r = c.trialText('よりU+3042 U+D800');
+    expect(r.text).toBe('よりあ');
+    expect(r.invalid).toEqual(['U+D800']);
+    expect(r.items.map((x) => [x.text, x.kind])).toEqual([['より', 'ligature'], ['あ', 'notdef']]);
+    expect(r.items[0]!.glyphName).toBe('uni3088_uni308A');
+    expect(r.buffer.byteLength).toBeGreaterThan(0);
+    expect(r.warnings).toEqual([]);
+  });
+
+  it('合字を書き出せないとき (構成文字のグリフが無い) は、警告を返し、合字にならない', () => {
+    const { c } = make();
+    c.addGlyphs('よ');
+    c.commitStroke(raw(), 360);
+    c.addLigature('より');
+    c.commitStroke(raw(), 360);
+    const r = c.trialText('より');
+    expect(r.items.map((x) => x.kind)).toEqual(['char', 'notdef']);
+    expect(r.warnings).toHaveLength(1);
+  });
+});

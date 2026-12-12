@@ -49,3 +49,28 @@ export async function checkFontInBrowser(buffer: ArrayBuffer, codePoints: readon
     if (face) document.fonts.delete(face);
   }
 }
+
+/** ブラウザに読み込んだ試し打ち用のフォント。使い終わったら dispose で外す。 */
+export interface LoadedFont {
+  family: string;
+  dispose(): void;
+}
+
+/**
+ * 書き出した .otf のバッファを FontFace として読み込む (試し打ちの表示用)。
+ * FontFace API が無い・読み込みに失敗したときは null と理由を返す。
+ */
+export async function loadFontFace(buffer: ArrayBuffer): Promise<{ font: LoadedFont | null; error?: string }> {
+  if (typeof FontFace === 'undefined' || typeof document === 'undefined' || !document.fonts) {
+    return { font: null, error: 'このブラウザは FontFace API に対応していません' };
+  }
+  const family = `RhizoTrial${Date.now()}${Math.floor(Math.random() * 1e6)}`;
+  try {
+    const face = new FontFace(family, buffer);
+    await face.load();
+    document.fonts.add(face);
+    return { font: { family, dispose: () => void document.fonts.delete(face) } };
+  } catch (e) {
+    return { font: null, error: e instanceof Error ? e.message : String(e) };
+  }
+}

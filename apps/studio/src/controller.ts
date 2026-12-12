@@ -15,7 +15,7 @@ import {
   type PenModel,
   type RawPoint,
 } from '@rhizochroma/core';
-import { buildFont, canvasToSvg } from '@rhizochroma/exporter';
+import { buildFont, canvasToSvg, traceText, type TraceItem } from '@rhizochroma/exporter';
 import {
   Autosaver,
   NOTDEF_KEY,
@@ -43,6 +43,7 @@ import {
   ligaKey,
   parseGlyphKey,
   parseGlyphInput,
+  scalarsToString,
   parseLigaKey,
   parseProject,
   presetToStrokeOptions,
@@ -366,6 +367,17 @@ export class StudioController {
   }
 
   // ---- 送り幅 (advanceWidth) ----
+  /**
+   * 試し打ち: 入力 (コードポイント表記 U+3042 / 0x20BB7 / 範囲も可) を、いま書き出すフォントを読み戻して解析する。
+   * 合字がどう置換されるか、フォントに無い文字が .notdef になるかが分かる。
+   */
+  trialText(input: string): { text: string; invalid: string[]; items: TraceItem[]; buffer: ArrayBuffer; warnings: string[] } {
+    const { scalars, invalid } = parseGlyphInput(input);
+    const text = scalarsToString(scalars);
+    const exported = this.exportOtf();
+    return { text, invalid, items: traceText(exported.buffer, text), buffer: exported.buffer, warnings: exported.warnings };
+  }
+
   /** いま開いている文字の送り幅 (EM 1000 基準) */
   get advanceWidth(): number {
     return this.currentCanvas.advanceWidth;

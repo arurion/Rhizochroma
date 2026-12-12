@@ -3,7 +3,7 @@ import { DYNAMICS_RANGES, MODEL_PARAM_KEYS, type DynamicsParams } from '@rhizoch
 import type { StudioController } from './controller';
 import { clear, h } from './dom';
 import { downloadBlob, pickTextFile } from './files';
-import { checkFontInBrowser } from './fontCheck';
+import { checkFontInBrowser, loadFontFace, type LoadedFont } from './fontCheck';
 import { MODEL_LABEL, PARAM_LABEL, PARAM_STEP, SAVE_ERROR_LABEL, formatNumber } from './labels';
 import { iconButton, slider, switchRow, textButton, type SliderHandle } from './widgets';
 
@@ -108,6 +108,50 @@ export function createSettings(ctrl: StudioController, helpers: SettingsHelpers)
     checkBtn.disabled = false;
   }, { icon: 'check' });
 
+  // ---- 試し打ち: 任意のテキストを、書き出したフォントで表示し、文字ごとのグリフ (合字・.notdef) を解析して示す ----
+  const trialInput = h('input', { class: 'text-input', type: 'text', placeholder: '試し打ち (例: より あ𠮷ん / U+3042 U+3088)', 'aria-label': '試し打ちのテキスト', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
+  const trialView = h('div', { class: 'trial-view', 'aria-label': '試し打ちの表示' });
+  const trialTrace = h('div', { class: 'check-list', 'aria-live': 'polite' });
+  let trialFont: LoadedFont | null = null;
+  let trialSeq = 0;
+  let trialTimer: ReturnType<typeof setTimeout> | undefined;
+  const KIND_LABEL = { char: '対応', ligature: '合字', notdef: '未登録 (.notdef)' } as const;
+  const runTrial = async (): Promise<void> => {
+    const my = ++trialSeq;
+    clear(trialTrace);
+    const input = trialInput.value;
+    if (input.trim() === '') {
+      trialView.textContent = '';
+      trialFont?.dispose();
+      trialFont = null;
+      return;
+    }
+    if (ctrl.fontCodePoints().length === 0) {
+      trialView.textContent = '';
+      trialTrace.append(h('p', { class: 'summary' }, 'ストロークのある文字がありません'));
+      return;
+    }
+    const r = ctrl.trialText(input);
+    trialView.textContent = r.text;
+    for (const w of r.warnings) trialTrace.append(h('p', { class: 'msg' }, w));
+    if (r.invalid.length > 0) trialTrace.append(h('p', { class: 'msg' }, `無効な値は無視しました: ${r.invalid.join(' ')}`));
+    const shown = r.items.slice(0, 80);
+    for (const x of shown) {
+      trialTrace.append(h('div', { class: `check-row ${x.kind === 'notdef' ? 'ng' : 'ok'}` }, h('span', { class: 'glyph-char' }, x.text), h('span', { class: 'row-main' }, x.glyphName), h('span', { class: 'row-sub' }, KIND_LABEL[x.kind])));
+    }
+    if (r.items.length > shown.length) trialTrace.append(h('p', { class: 'summary' }, `ほか ${r.items.length - shown.length} 件`));
+    const loaded = await loadFontFace(r.buffer);
+    if (my !== trialSeq) return loaded.font?.dispose(); // より新しい入力が来ていたら捨てる
+    trialFont?.dispose();
+    trialFont = loaded.font;
+    if (loaded.font) trialView.style.fontFamily = `"${loaded.font.family}"`;
+    else if (loaded.error) trialTrace.append(h('p', { class: 'msg' }, `表示できません: ${loaded.error}`));
+  };
+  trialInput.addEventListener('input', () => {
+    clearTimeout(trialTimer);
+    trialTimer = setTimeout(() => void runTrial(), 250);
+  });
+
   const data = h(
     'div',
     { class: 'btn-row' },
@@ -165,7 +209,7 @@ export function createSettings(ctrl: StudioController, helpers: SettingsHelpers)
       h('section', { class: 'group' }, h('h3', { class: 'group-title' }, 'ペンの詳細'), summary, paramsBox, h('div', { class: 'btn-row' }, resetBtn), h('div', { class: 'field-row' }, nameInput, saveAs), h('div', { class: 'btn-row' }, overwrite, del), msg),
       h('section', { class: 'group' }, h('h3', { class: 'group-title' }, '表示'), sw.glass.el, sw.guideEm.el, sw.guideFace.el, sw.guideBaseline.el, sw.guideCenter.el),
       h('section', { class: 'group' }, h('h3', { class: 'group-title' }, '太字・細字の案'), h('p', { class: 'summary' }, '右ペインの「案」から、いまの案を元に太字・細字の案を自動で作れます。全ストロークの幅へ、ここで決めた分を足し引きします (元の案は変わりません)。'), weightStep.el),
-      h('section', { class: 'group' }, h('h3', { class: 'group-title' }, '書き出しと保存'), hintSw.el, h('div', { class: 'btn-row ppem-row', role: 'group', 'aria-label': '格子の細かさ' }, ...ppemBtns), h('p', { class: 'summary' }, '小さな文字の太さムラを抑えます。線が少し動くので、既定ではオフです。ppem が小さいほど格子が粗く、動きが大きくなります。'), saveStatus, data, h('div', { class: 'btn-row' }, checkBtn), checkOut),
+      h('section', { class: 'group' }, h('h3', { class: 'group-title' }, '書き出しと保存'), hintSw.el, h('div', { class: 'btn-row ppem-row', role: 'group', 'aria-label': '格子の細かさ' }, ...ppemBtns), h('p', { class: 'summary' }, '小さな文字の太さムラを抑えます。線が少し動くので、既定ではオフです。ppem が小さいほど格子が粗く、動きが大きくなります。'), saveStatus, data, h('div', { class: 'btn-row' }, checkBtn), checkOut, h('div', { class: 'trial' }, trialInput, trialView, trialTrace)),
     ),
   );
   const scrim = h('div', { class: 'scrim' });
