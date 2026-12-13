@@ -15,7 +15,7 @@ import {
   type PenModel,
   type RawPoint,
 } from '@rhizochroma/core';
-import { buildFont, canvasToSvg, traceText, type TraceItem } from '@rhizochroma/exporter';
+import { buildFont, canvasToSvg, resolveProjectFont, traceText, type ProjectFont, type TraceItem } from '@rhizochroma/exporter';
 import {
   Autosaver,
   NOTDEF_KEY,
@@ -40,6 +40,8 @@ import {
   mergeImportedPresets,
   overwritePreset,
   isLigaKey,
+  sanitizeFontSettings,
+  type FontSettings,
   ligaKey,
   parseGlyphKey,
   parseGlyphInput,
@@ -378,6 +380,24 @@ export class StudioController {
     return { text, invalid, items: traceText(exported.buffer, text), buffer: exported.buffer, warnings: exported.warnings };
   }
 
+  // ---- フォントの設定 (書き出すフォントの名前・メタデータ。作業用のプロジェクト名とは別) ----
+  get fontSettings(): FontSettings {
+    return this.#store.project.metadata.font ?? {};
+  }
+  setFontSettings(patch: Partial<Record<keyof FontSettings, string | number | undefined>>): boolean {
+    return this.#store.setFontSettings(patch);
+  }
+  /**
+   * 書き出されるフォントの名前とメタデータ (英語名・PostScript 名・ファイル名など)。
+   * `draft` を渡すと、保存せずに、入力途中の値で試算する (設定画面の「書き出される名前」の表示用)。
+   */
+  resolveFont(draft: Partial<Record<keyof FontSettings, string | number | undefined>> = {}): ProjectFont {
+    const project = this.#store.project;
+    const font = { ...(project.metadata.font ?? {}), ...draft } as Record<string, unknown>;
+    for (const k of Object.keys(font)) if (font[k] === undefined || font[k] === '') delete font[k];
+    return resolveProjectFont({ ...project, metadata: { ...project.metadata, font: sanitizeFontSettings(font).value } });
+  }
+
   /** いま開いている文字の送り幅 (EM 1000 基準) */
   get advanceWidth(): number {
     return this.currentCanvas.advanceWidth;
@@ -712,7 +732,7 @@ export class StudioController {
     const { hinting, hintingPpem } = this.#prefs;
     const built = buildFont(this.#store.project, hinting ? { hinting: { ppem: hintingPpem } } : {});
     return {
-      name: 'rhizochroma.otf',
+      name: resolveProjectFont(this.#store.project).fileName,
       buffer: built.font.toArrayBuffer(),
       /** 書き出した合字の数 */
       ligatureCount: built.ligatures.length,

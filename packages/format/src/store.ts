@@ -1,4 +1,5 @@
 import { buildStrokeOutline, sanitizeStrokeOptions, type PathCommand, type RawPoint, type StrokeOptions } from '@rhizochroma/core';
+import { sanitizeFontSettings, type FontSettings } from './fontSettings';
 import { activeVariant, createCanvasForCodePoint, createLigatureCanvas, type Canvas, type LigatureRule, type Project, type Stroke, type Variant } from './schema';
 import { insertAt, removeAt, updateOptionsById } from './strokeList';
 import { popLast, purgeGlyph as purgeGlyphList, restoreVariant as restoreVariantBox, softDeleteOne, softDeleteVariantSafe } from './trash';
@@ -95,6 +96,30 @@ export class ProjectStore {
   canRedo(key: string): boolean {
     const c = this.#project.canvases[key];
     return c ? (this.#hist.get(this.#hk(key, activeVariant(c).id))?.redo.length ?? 0) > 0 : false;
+  }
+
+  /**
+   * フォントの設定 (名前・メタデータ・ウェイトなど) を変える。`patch` の値が undefined / 空文字列のキーは取り除く。
+   * 不正な値 (ベンダー ID・ウェイト) を渡した項目は変更を無視し、以前の値を保つ。変わらなければ false。履歴には載せない。
+   */
+  setFontSettings(patch: Partial<Record<keyof FontSettings, string | number | undefined>>): boolean {
+    const merged: Record<string, unknown> = { ...(this.#project.metadata.font ?? {}) };
+    for (const [k, v] of Object.entries(patch)) {
+      if (v === undefined || (typeof v === 'string' && v.trim() === '')) {
+        delete merged[k]; // 空にする = 設定から外す (標準の値に戻る)
+        continue;
+      }
+      // 不正な値 (ベンダー ID の 5 文字・範囲外のウェイトなど) は、その項目の変更を無視する (以前の有効な値は保つ)
+      const one = sanitizeFontSettings({ [k]: v }).value as Record<string, unknown> | undefined;
+      if (one && k in one) merged[k] = one[k];
+    }
+    const next = sanitizeFontSettings(merged).value;
+    const cur = this.#project.metadata.font;
+    if (JSON.stringify(next ?? null) === JSON.stringify(cur ?? null)) return false;
+    const { font: _old, ...md } = this.#project.metadata;
+    this.#project = { ...this.#project, metadata: { ...md, ...(next ? { font: next } : {}), updatedAt: new Date(this.#now()).toISOString() } };
+    this.#notify('setFontSettings');
+    return true;
   }
 
   /** プロジェクト名 (metadata.title)。フォントのファミリー名にも使われる。履歴には載せない。 */

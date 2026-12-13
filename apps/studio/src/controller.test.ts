@@ -989,3 +989,56 @@ describe('StudioController: 試し打ち (trialText)', () => {
     expect(r.warnings).toHaveLength(1);
   });
 });
+
+describe('StudioController: フォントの設定 (作業用のプロジェクト名とは別)', () => {
+  const drawA = (c: StudioController) => {
+    c.addGlyphs('あ');
+    c.commitStroke(raw(), 360);
+  };
+
+  it('setFontSettings / fontSettings: 保存され、プロジェクト名とは独立。変わらなければ false', () => {
+    const { c } = make();
+    expect(c.fontSettings).toEqual({});
+    expect(c.setFontSettings({ familyName: '手書き体', weightClass: 500 })).toBe(true);
+    expect(c.fontSettings).toEqual({ familyName: '手書き体', weightClass: 500 });
+    expect(c.setFontSettings({ familyName: '手書き体' })).toBe(false);
+    expect(c.setFontSettings({ familyName: '' })).toBe(true);
+    expect(c.fontSettings).toEqual({ weightClass: 500 });
+  });
+
+  it('resolveFont: 書き出される名前を試算する。draft は保存されない', () => {
+    const { c } = make();
+    const base = c.resolveFont();
+    expect(base.names.postScriptName).toMatch(/^[\x21-\x7e]+$/);
+    const r = c.resolveFont({ familyName: '日本語 Hand', fileName: '手書き' });
+    expect(r.names).toMatchObject({ familyEn: 'Hand', familyLocal: '日本語 Hand', postScriptName: 'Hand-Regular' });
+    expect(r.fileName).toBe('手書き.otf');
+    expect(c.fontSettings).toEqual({}); // 保存していない
+    expect(c.resolveFont({ postScriptName: '手書き' }).names.postScriptName).toBe(base.names.postScriptName); // 使えない PostScript 名は自動へ
+  });
+
+  it('exportOtf: ファイル名は設定の出力ファイル名 (既定は PostScript 名)。日本語のファイル名も可', () => {
+    const { c } = make();
+    drawA(c);
+    expect(c.exportOtf().name).toMatch(/^[\x21-\x7e]+\.otf$/);
+    expect(c.exportOtf().name).toBe(`${c.resolveFont().names.postScriptName}.otf`);
+    c.setFontSettings({ fileName: '手書き体' });
+    expect(c.exportOtf().name).toBe('手書き体.otf');
+    c.setFontSettings({ fileName: 'my/font.otf' });
+    expect(c.exportOtf().name).toBe('myfont.otf');
+  });
+
+  it('日本語のプロジェクト名・フォント名でも、書き出したフォントを読み戻せる (OTS が拒否する CFF 名にならない)', () => {
+    const { c } = make();
+    drawA(c);
+    // 作業用のプロジェクト名を日本語にする (書き出しの JSON のタイトルを書き換えて読み込み直す)
+    const json = JSON.parse(c.projectJson(false)) as { metadata: { title: string } };
+    json.metadata.title = 'プロジェクト32';
+    expect(c.importProject(JSON.stringify(json)).ok).toBe(true);
+    expect(c.resolveFont().names.familyLocal).toBe('プロジェクト32');
+    c.setFontSettings({ familyName: '手書き体', designer: '手書 太郎', license: 'ライセンス', vendorId: 'RZ' });
+    const r = c.trialText('あ');
+    expect(r.items.map((x) => x.kind)).toEqual(['char']); // 読み戻し (parse) に成功し、グリフが引ける
+    expect(c.resolveFont().names.postScriptName).toBe('RhizochromaFont-Regular');
+  });
+});

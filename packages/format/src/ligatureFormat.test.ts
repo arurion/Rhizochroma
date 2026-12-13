@@ -46,21 +46,21 @@ describe('合字のキー (liga:U+0066+U+0069)', () => {
   });
 });
 
-describe('formatVersion 1.2.0 と自動移行', () => {
-  it('新規プロジェクトは 1.2.0。ligatures は持たない', () => {
-    expect(FORMAT_VERSION).toBe('1.2.0');
-    expect(base().formatVersion).toBe('1.2.0');
+describe('formatVersion と自動移行 (合字は 1.2.0 から)', () => {
+  it('新規プロジェクトは現在の版 (1.3.0)。ligatures は持たない', () => {
+    expect(FORMAT_VERSION).toBe('1.3.0');
+    expect(base().formatVersion).toBe('1.3.0');
     expect(base().ligatures).toBeUndefined();
   });
 
-  it('1.0.x / 1.1.x は ligatures 無しのまま読め、版が 1.2.0 へ繰り上がる。それ以外のフィールドは保たれる', () => {
-    for (const v of ['1.0.0', '1.0.7', '1.1.0']) {
+  it('1.0.x / 1.1.x / 1.2.x は ligatures 無しのまま読め、版が現在の版へ繰り上がる。それ以外のフィールドは保たれる', () => {
+    for (const v of ['1.0.0', '1.0.7', '1.1.0', '1.2.0']) {
       const p = json(base()) as Record<string, unknown>;
       p.formatVersion = v;
       const r = validateProject(p);
       expect(r.ok, v).toBe(true);
       if (!r.ok) continue;
-      expect(r.value.formatVersion).toBe('1.2.0');
+      expect(r.value.formatVersion).toBe(FORMAT_VERSION);
       expect(r.value.ligatures).toBeUndefined();
       expect(r.value.metadata.title).toBe('Untitled Font');
       expect(Object.keys(r.value.canvases)).toEqual(['.notdef']);

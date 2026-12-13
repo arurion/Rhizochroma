@@ -4,3 +4,4 @@ export * from './opentype';
 export * from './hinting';
 export * from './traceText';
 export * from './fontNames';
+export * from './projectFont';

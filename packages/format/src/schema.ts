@@ -10,10 +10,14 @@ import {
   type StrokeOptions,
 } from '@rhizochroma/core';
 import { customPresets, normalizeLibrary, toStoredPreset, type StoredPenPreset } from './presets';
+import { sanitizeFontSettings, type FontSettings } from './fontSettings';
 import { NOTDEF_KEY, glyphNameFor, isLigatureSequence, isValidCanvasKey, labelFor, ligaKey, ligatureGlyphName, ligatureLabel, parseGlyphKey, parseLigaKey } from './unicode';
 
-/** 1.2.0: リガチャー (`Project.ligatures`、専用グリフのキー `liga:…`) を追加。1.0 / 1.1 は自動で移行される。 */
-export const FORMAT_VERSION = '1.2.0';
+/**
+ * 1.3.0: フォントの設定 (`metadata.font`) を追加。1.2.0: リガチャー (`Project.ligatures`、専用グリフのキー `liga:…`) を追加。
+ * 1.0 / 1.1 / 1.2 は自動で移行される (内容はそのまま、版だけ繰り上がる)。
+ */
+export const FORMAT_VERSION = '1.3.0';
 
 export type ProjectType = 'font' | 'illustration';
 
@@ -62,6 +66,8 @@ export interface ProjectMetadata {
   unitsPerEm: number;
   ascender: number;
   descender: number;
+  /** 書き出すフォントの設定 (名前・メタデータ・ウェイトなど)。作業用のプロジェクト名 (title) とは別 */
+  font?: FontSettings;
 }
 
 /**
@@ -503,6 +509,11 @@ export function validateProject(input: unknown): ValidationResult<Project> {
     nextVariantId,
     canvases,
   };
+  if (md.font !== undefined) {
+    const f = sanitizeFontSettings(md.font);
+    warnings.push(...f.warnings);
+    if (f.value) project.metadata.font = f.value;
+  }
   if (ligatures.length > 0) project.ligatures = ligatures;
   if (input.penPresets !== undefined) {
     const customs = customPresets(normalizeLibrary(input.penPresets)).map(toStoredPreset);

@@ -52,7 +52,9 @@ declare module 'opentype.js' {
     designer?: string;
     manufacturer?: string;
     license?: string;
+    licenseURL?: string;
     copyright?: string;
+    tables?: { os2?: { achVendID?: string } };
     description?: string;
     /** OS/2 の usWeightClass (100〜900) */
     weightClass?: number;
