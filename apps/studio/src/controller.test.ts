@@ -1146,3 +1146,34 @@ describe('StudioController: 異体字 (IVS / SVS)', () => {
     expect(c.suggestedAdvance()).toBe(1000);
   });
 });
+
+describe('StudioController: 異体字の書き出し (cmap Format 14)', () => {
+  it('異体字を書き出し、試し打ちで「異体字」として解析される。件数が分かる。基底の文字が無ければ警告', () => {
+    const { c } = make();
+    c.addGlyphs('辻');
+    c.commitStroke(raw(), 360);
+    c.addVariation('辻', '18'); // U+E0101
+    c.commitStroke(raw(), 360);
+    c.addVariation('辻', '1'); // U+FE00
+    c.commitStroke(raw(), 360);
+    const out = c.exportOtf();
+    expect(out.variationCount).toBe(2);
+    expect(out.ligatureCount).toBe(0);
+    expect(out.warnings).toEqual([]);
+    const r = c.trialText('辻\u{E0101}辻\u{FE00}辻');
+    expect(r.items.map((x) => [x.kind, x.glyphName])).toEqual([['variation', 'uni8FBB_uE0101'], ['variation', 'uni8FBB_uniFE00'], ['char', 'uni8FBB']]);
+    // 試し打ちの入力に、コードポイント表記で選択子を打てる
+    expect(c.trialText('辻U+E0101').items.map((x) => x.kind)).toEqual(['variation']);
+    expect(c.trialText('辻 U+E0101').items.map((x) => x.kind)).toEqual(['char', 'notdef']); // 間の空白は 1 文字 (.notdef) なので、異体字にならない
+  });
+
+  it('基底の文字のグリフが無い異体字は、警告して (書き出しの件数には数える)、組は書き出す', () => {
+    const { c } = make();
+    c.addVariation('辻', '18');
+    c.commitStroke(raw(), 360);
+    const out = c.exportOtf();
+    expect(out.variationCount).toBe(1);
+    expect(out.warnings).toHaveLength(1);
+    expect(out.warnings[0]).toContain('基底の文字「辻」');
+  });
+});

@@ -779,9 +779,11 @@ export class StudioController {
     const built = buildFont(this.#store.project, hinting ? { hinting: { ppem: hintingPpem } } : {});
     return {
       name: resolveProjectFont(this.#store.project).fileName,
-      buffer: built.font.toArrayBuffer(),
+      buffer: built.toArrayBuffer(),
       /** 書き出した合字の数 */
       ligatureCount: built.ligatures.length,
+      /** 書き出した異体字の数 */
+      variationCount: built.variations.length,
       /** 書き出せなかった合字の規則など (そのまま表示できる文言) */
       warnings: built.warnings.map((w) => w.message),
     };

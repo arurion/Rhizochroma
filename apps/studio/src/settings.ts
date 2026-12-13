@@ -181,7 +181,7 @@ export function createSettings(ctrl: StudioController, helpers: SettingsHelpers)
   let trialFont: LoadedFont | null = null;
   let trialSeq = 0;
   let trialTimer: ReturnType<typeof setTimeout> | undefined;
-  const KIND_LABEL = { char: '対応', ligature: '合字', notdef: '未登録 (.notdef)' } as const;
+  const KIND_LABEL = { char: '対応', ligature: '合字', variation: '異体字', notdef: '未登録 (.notdef)' } as const;
   const runTrial = async (): Promise<void> => {
     const my = ++trialSeq;
     clear(trialTrace);
@@ -230,8 +230,9 @@ export function createSettings(ctrl: StudioController, helpers: SettingsHelpers)
       if (ctrl.fontCodePoints().length === 0) helpers.toast('ストロークのある文字がありません (.notdef のみ)');
       const f = ctrl.exportOtf();
       downloadBlob(f.name, f.buffer, 'font/otf');
-      const lig = f.ligatureCount > 0 ? ` (合字 ${f.ligatureCount} 件)` : '';
-      helpers.toast(f.warnings.length > 0 ? `${f.name} を書き出しました${lig}。${f.warnings.length} 件は書き出せませんでした: ${f.warnings[0]}` : `${f.name} を書き出しました${lig}`);
+      const lig = [f.ligatureCount > 0 ? `合字 ${f.ligatureCount} 件` : '', f.variationCount > 0 ? `異体字 ${f.variationCount} 件` : ''].filter(Boolean).join('・');
+      const extra = lig ? ` (${lig})` : '';
+      helpers.toast(f.warnings.length > 0 ? `${f.name} を書き出しました${extra}。${f.warnings.length} 件は書き出せませんでした: ${f.warnings[0]}` : `${f.name} を書き出しました${extra}`);
     }, { icon: 'download', primary: true }),
     textButton('プロジェクトを保存 (JSON)', () => {
       downloadBlob('rhizochroma.rhizo.json', ctrl.projectJson(true), 'application/json');

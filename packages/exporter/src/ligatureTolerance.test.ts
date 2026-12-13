@@ -17,7 +17,7 @@ describe('buildFont: 合字の専用グリフ (liga:…) を含むプロジェ�
 });
 
 describe('buildFont: 異体字の専用グリフ (vs:…) を含むプロジェクト (フォーマット 1.4.0)', () => {
-  it('壊れず、通常の文字だけが書き出される (cmap format 14 の書き出しは 6-5c)', async () => {
+  it('描画の無い異体字は書き出されず (no-strokes)、通常の文字だけが書き出される', async () => {
     const { createVariationCanvas, variationKey } = await import('@rhizochroma/format');
     const p = projectWith([0x8fbb]);
     const key = variationKey(0x8fbb, 0xe0101);
@@ -25,7 +25,8 @@ describe('buildFont: 異体字の専用グリフ (vs:…) を含むプロジェ�
     const plain = buildFont(projectWith([0x8fbb]));
     const built = buildFont(p);
     expect(built.codePoints).toEqual(plain.codePoints);
-    expect(built.skipped).toContainEqual({ key, reason: 'invalid-key' });
+    expect(built.skipped).toContainEqual({ key, reason: 'no-strokes' });
+    expect(built.variations).toEqual([]);
     expect(built.warnings).toEqual([]);
   });
 });
