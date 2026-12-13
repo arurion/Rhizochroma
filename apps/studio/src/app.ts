@@ -90,7 +90,7 @@ export function mountApp(root: HTMLElement, ctrl: StudioController): MountedApp 
 
   function syncHeader(): void {
     const c = ctrl.currentCanvas;
-    title.textContent = ctrl.currentKey === NOTDEF_KEY ? '.notdef (未定義)' : c.unicode === null ? `${c.label}  合字` : `${c.label}  ${ctrl.currentKey}`;
+    title.textContent = ctrl.currentKey === NOTDEF_KEY ? '.notdef (未定義)' : c.unicode === null ? `${c.label}  ${ctrl.currentKey.startsWith('vs:') ? '異体字' : '合字'}` : `${c.label}  ${ctrl.currentKey}`;
     undoBtn.disabled = !ctrl.canUndo;
     redoBtn.disabled = !ctrl.canRedo;
   }

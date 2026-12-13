@@ -11,13 +11,14 @@ import {
 } from '@rhizochroma/core';
 import { customPresets, normalizeLibrary, toStoredPreset, type StoredPenPreset } from './presets';
 import { sanitizeFontSettings, type FontSettings } from './fontSettings';
-import { NOTDEF_KEY, glyphNameFor, isLigatureSequence, isValidCanvasKey, labelFor, ligaKey, ligatureGlyphName, ligatureLabel, parseGlyphKey, parseLigaKey } from './unicode';
+import { NOTDEF_KEY, glyphNameFor, isLigatureSequence, isValidCanvasKey, labelFor, ligaKey, ligatureGlyphName, ligatureLabel, parseGlyphKey, parseLigaKey, parseVariationKey, variationGlyphName, variationLabel } from './unicode';
 
 /**
+ * 1.4.0: 異体字 (Unicode 異体字シーケンス: SVS / IVS) の専用グリフのキー `vs:…` を追加。
  * 1.3.0: フォントの設定 (`metadata.font`) を追加。1.2.0: リガチャー (`Project.ligatures`、専用グリフのキー `liga:…`) を追加。
  * 1.0 / 1.1 / 1.2 は自動で移行される (内容はそのまま、版だけ繰り上がる)。
  */
-export const FORMAT_VERSION = '1.3.0';
+export const FORMAT_VERSION = '1.4.0';
 
 export type ProjectType = 'font' | 'illustration';
 
@@ -127,6 +128,19 @@ export function createLigatureCanvas(sequence: readonly number[], variantId = 1)
     glyphName: ligatureGlyphName(sequence),
     unicode: null,
     label: ligatureLabel(sequence),
+    advanceWidth: 1000,
+    deletedAt: null,
+    activeVariantId: variantId,
+    variants: [emptyVariant(variantId)],
+  };
+}
+
+/** 異体字 (基底文字 + 異体字選択子) の専用グリフのキャンバス (`vs:…`、unicode なし)。送り幅の既定は 1 em。 */
+export function createVariationCanvas(base: number, selector: number, variantId = 1): Canvas {
+  return {
+    glyphName: variationGlyphName(base, selector),
+    unicode: null,
+    label: variationLabel(base, selector),
     advanceWidth: 1000,
     deletedAt: null,
     activeVariantId: variantId,
@@ -371,7 +385,8 @@ export function validateProject(input: unknown): ValidationResult<Project> {
       continue;
     }
     const ligaSeq = parseLigaKey(key);
-    const cp = key === NOTDEF_KEY || ligaSeq ? null : parseGlyphKey(key);
+    const vs = parseVariationKey(key);
+    const cp = key === NOTDEF_KEY || ligaSeq || vs ? null : parseGlyphKey(key);
     if (c.unicode !== cp) errors.push(`${cpath}.unicode: must be ${cp === null ? 'null' : cp} for key ${key}`);
     if (c.advanceWidth !== undefined && (!isNum(c.advanceWidth) || c.advanceWidth < 0)) {
       errors.push(`${cpath}.advanceWidth: must be a non-negative number`);
@@ -411,9 +426,9 @@ export function validateProject(input: unknown): ValidationResult<Project> {
       continue;
     }
     const canvas: Canvas = {
-      glyphName: typeof c.glyphName === 'string' && c.glyphName !== '' ? c.glyphName : ligaSeq ? ligatureGlyphName(ligaSeq) : cp === null ? '.notdef' : glyphNameFor(cp),
+      glyphName: typeof c.glyphName === 'string' && c.glyphName !== '' ? c.glyphName : ligaSeq ? ligatureGlyphName(ligaSeq) : vs ? variationGlyphName(vs.base, vs.selector) : cp === null ? '.notdef' : glyphNameFor(cp),
       unicode: cp,
-      label: typeof c.label === 'string' ? c.label : ligaSeq ? ligatureLabel(ligaSeq) : cp === null ? '未定義 (.notdef)' : labelFor(cp),
+      label: typeof c.label === 'string' ? c.label : ligaSeq ? ligatureLabel(ligaSeq) : vs ? variationLabel(vs.base, vs.selector) : cp === null ? '未定義 (.notdef)' : labelFor(cp),
       advanceWidth: isNum(c.advanceWidth) ? c.advanceWidth : 1000,
       deletedAt: key !== NOTDEF_KEY && isNum(c.deletedAt) ? c.deletedAt : null,
       activeVariantId: isNum(c.activeVariantId) ? c.activeVariantId : -1,

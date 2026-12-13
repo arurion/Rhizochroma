@@ -1042,3 +1042,18 @@ describe('StudioController: フォントの設定 (作業用のプロジェク�
     expect(c.resolveFont().names.postScriptName).toBe('RhizochromaFont-Regular');
   });
 });
+
+describe('StudioController: 異体字の専用グリフ (フォーマット 1.4.0 の読み込み)', () => {
+  it('vs:… のキャンバスを含むプロジェクトを読み込め、一覧では kind が variation になる。書き出しも壊れない', () => {
+    const { c } = make();
+    c.addGlyphs('辻');
+    c.commitStroke(raw(), 360);
+    const json = JSON.parse(c.projectJson(false)) as { canvases: Record<string, Record<string, unknown>> };
+    json.canvases['vs:U+8FBB+U+E0101'] = { glyphName: 'uni8FBB_uE0101', unicode: null, label: '辻 VS18', advanceWidth: 1000, deletedAt: null, activeVariantId: 99, variants: [{ id: 99, name: '案1', strokes: [], deletedAt: null }] };
+    expect(c.importProject(JSON.stringify(json)).ok).toBe(true);
+    const entry = c.glyphEntries().find((g) => g.key === 'vs:U+8FBB+U+E0101');
+    expect(entry).toMatchObject({ kind: 'variation', label: '辻 VS18', codePoint: null });
+    expect(c.glyphEntries().find((g) => g.key === 'U+8FBB')!.kind).toBe('char');
+    expect(c.exportOtf().buffer.byteLength).toBeGreaterThan(0);
+  });
+});

@@ -40,6 +40,7 @@ import {
   mergeImportedPresets,
   overwritePreset,
   isLigaKey,
+  isVariationKey,
   sanitizeFontSettings,
   type FontSettings,
   ligaKey,
@@ -82,8 +83,8 @@ export interface PenState {
 export interface GlyphEntry {
   key: string;
   codePoint: number | null;
-  /** 通常の文字 / 合字の専用グリフ (`liga:…`) / `.notdef` */
-  kind: 'char' | 'liga' | 'notdef';
+  /** 通常の文字 / 合字の専用グリフ (`liga:…`) / 異体字の専用グリフ (`vs:…`) / `.notdef` */
+  kind: 'char' | 'liga' | 'variation' | 'notdef';
   label: string;
   /** 採用中の案の画数 */
   strokeCount: number;
@@ -256,7 +257,7 @@ export class StudioController {
   }
 
   #entry(key: string, c: Canvas): GlyphEntry {
-    const kind = key === NOTDEF_KEY ? 'notdef' : isLigaKey(key) ? 'liga' : 'char';
+    const kind = key === NOTDEF_KEY ? 'notdef' : isLigaKey(key) ? 'liga' : isVariationKey(key) ? 'variation' : 'char';
     return { key, codePoint: c.unicode, kind, label: c.label, strokeCount: activeStrokes(c).length, variantCount: liveVariants(c).length };
   }
   /** ゴミ箱に入っていない文字 */

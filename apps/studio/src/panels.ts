@@ -141,7 +141,7 @@ export function createLeftPane(ctrl: StudioController, helpers: PaneHelpers): Pa
           'button',
           { class: 'row-hit', type: 'button' },
           h('span', { class: 'glyph-char' }, isNotdef ? '∅' : g.label),
-          h('span', { class: 'row-main' }, isNotdef ? '.notdef (未定義)' : g.kind === 'liga' ? '合字' : g.key),
+          h('span', { class: 'row-main' }, isNotdef ? '.notdef (未定義)' : g.kind === 'liga' ? '合字' : g.kind === 'variation' ? '異体字' : g.key),
           h('span', { class: 'row-sub' }, `${g.strokeCount > 0 ? `${g.strokeCount} 画` : ''}${g.variantCount > 1 ? ` · ${g.variantCount} 案` : ''}`),
         ),
         // .notdef は削除できない

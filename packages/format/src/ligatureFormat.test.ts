@@ -47,14 +47,14 @@ describe('合字のキー (liga:U+0066+U+0069)', () => {
 });
 
 describe('formatVersion と自動移行 (合字は 1.2.0 から)', () => {
-  it('新規プロジェクトは現在の版 (1.3.0)。ligatures は持たない', () => {
-    expect(FORMAT_VERSION).toBe('1.3.0');
-    expect(base().formatVersion).toBe('1.3.0');
+  it('新規プロジェクトは現在の版 (1.4.0)。ligatures は持たない', () => {
+    expect(FORMAT_VERSION).toBe('1.4.0');
+    expect(base().formatVersion).toBe('1.4.0');
     expect(base().ligatures).toBeUndefined();
   });
 
   it('1.0.x / 1.1.x / 1.2.x は ligatures 無しのまま読め、版が現在の版へ繰り上がる。それ以外のフィールドは保たれる', () => {
-    for (const v of ['1.0.0', '1.0.7', '1.1.0', '1.2.0']) {
+    for (const v of ['1.0.0', '1.0.7', '1.1.0', '1.2.0', '1.3.0']) {
       const p = json(base()) as Record<string, unknown>;
       p.formatVersion = v;
       const r = validateProject(p);
@@ -67,11 +67,11 @@ describe('formatVersion と自動移行 (合字は 1.2.0 から)', () => {
     }
   });
 
-  it('より新しい版 (1.3.0) はそのまま保つ (勝手に下げない)', () => {
+  it('より新しい版 (1.5.0) はそのまま保つ (勝手に下げない)', () => {
     const p = json(base()) as Record<string, unknown>;
-    p.formatVersion = '1.3.0';
+    p.formatVersion = '1.5.0';
     const r = validateProject(p);
-    expect(r.ok && r.value.formatVersion).toBe('1.3.0');
+    expect(r.ok && r.value.formatVersion).toBe('1.5.0');
   });
 });
 
