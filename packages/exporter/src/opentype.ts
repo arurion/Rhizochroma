@@ -16,7 +16,7 @@ import {
   type Project,
 } from '@rhizochroma/format';
 import * as otNamespace from 'opentype.js';
-import { resolveFontNames } from './fontNames';
+import { resolveProjectFont } from './projectFont';
 import { hintCommands, type HintCommand, type HintOptions } from './hinting';
 import { strokeOutline } from './svg';
 
@@ -148,6 +148,8 @@ export interface FontBuildOptions {
   styleName?: string;
   /** PostScript 名 (省略・無効なら ファミリー名-スタイル名 から作る。常に ASCII に整える) */
   postScriptName?: string;
+  /** ウェイト値 (OS/2 usWeightClass)。省略するとプロジェクトの設定 (既定 400) */
+  weightClass?: number;
   /** ストロークが無い文字も (空のグリフとして) 含める。既定 false */
   includeEmpty?: boolean;
   /**
@@ -279,25 +281,37 @@ export function buildFont(project: Project, opts: FontBuildOptions = {}): BuiltF
     glyphs.push(new ot.Glyph({ name, advanceWidth: Math.round(canvas.advanceWidth * scale), path: canvasToFontPath(canvas, m, hint) }));
   }
 
-  // 名前: 英語名と PostScript 名は ASCII に整える (日本語のままだと OTS が CFF の Name INDEX で拒否する)。
-  // 日本語などの元のファミリー名は、name テーブルの日本語 (ja) レコードとして残す。
-  const names = resolveFontNames({ family: opts.familyName ?? project.metadata.title, style: opts.styleName, postScriptName: opts.postScriptName });
+  // 名前とメタデータ: プロジェクトのフォント設定 (metadata.font) から決める。英語名と PostScript 名は ASCII に整える
+  // (日本語のままだと OTS が CFF の Name INDEX で拒否する)。日本語などの元の名前は、name テーブルの日本語 (ja) レコードに残す。
+  const pf = resolveProjectFont(project, { familyName: opts.familyName, styleName: opts.styleName, postScriptName: opts.postScriptName, weightClass: opts.weightClass });
+  const names = pf.names;
   const font = new ot.Font({
     familyName: names.familyEn,
     styleName: names.styleName,
     fullName: names.fullNameEn,
     postScriptName: names.postScriptName,
+    weightClass: pf.weightClass,
+    version: pf.version,
+    designer: pf.designer,
+    copyright: pf.copyright,
+    license: pf.license,
+    licenseURL: pf.licenseUrl,
     unitsPerEm: m.unitsPerEm,
     ascender: m.ascender,
     descender: m.descender,
     glyphs,
+    ...(pf.vendorId !== undefined ? { tables: { os2: { achVendID: pf.vendorId } } } : {}),
   });
-  if (names.familyLocal !== null) {
-    for (const platform of ['windows', 'unicode'] as const) {
-      const table = font.names[platform] as unknown as Record<string, Record<string, string>>;
-      table.fontFamily!.ja = names.familyLocal;
-      table.fullName!.ja = `${names.familyLocal} ${names.styleName}`;
-    }
+  const local: Record<string, string | null | undefined> = {
+    fontFamily: names.familyLocal,
+    fullName: names.familyLocal === null ? null : `${names.familyLocal} ${names.styleName}`,
+    designer: pf.designer,
+    copyright: pf.copyright,
+    license: pf.license,
+  };
+  for (const platform of ['windows', 'unicode'] as const) {
+    const table = font.names[platform] as unknown as Record<string, Record<string, string>>;
+    for (const [key, text] of Object.entries(local)) if (text && /[^\x00-\x7f]/.test(text) && table[key]) table[key]!.ja = text;
   }
 
   // 合字 (GSUB LookupType 4)。規則 = プロジェクトの ligatures + 規則の無い専用グリフ (保険)

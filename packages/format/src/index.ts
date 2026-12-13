@@ -9,3 +9,4 @@ export * from './trash';
 export * from './idb';
 export * from './workspace';
 export * from './workspaceStorage';
+export * from './fontSettings';

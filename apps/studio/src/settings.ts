@@ -1,4 +1,5 @@
 import { HINT_PPEM_CHOICES } from '@rhizochroma/exporter';
+import { DEFAULT_WEIGHT_CLASS, LICENSE_PRESETS, WEIGHT_CLASSES } from '@rhizochroma/format';
 import { DYNAMICS_RANGES, MODEL_PARAM_KEYS, type DynamicsParams } from '@rhizochroma/core';
 import type { StudioController } from './controller';
 import { clear, h } from './dom';
@@ -108,6 +109,71 @@ export function createSettings(ctrl: StudioController, helpers: SettingsHelpers)
     checkBtn.disabled = false;
   }, { icon: 'check' });
 
+  // ---- フォントの設定: 書き出す .otf の名前・メタデータ。作業用のプロジェクト名 (プロジェクト一覧) とは別に持つ ----
+  type FontKey = 'familyName' | 'postScriptName' | 'styleName' | 'version' | 'vendorId' | 'designer' | 'copyright' | 'license' | 'licenseUrl' | 'fileName';
+  const fontInputs = {} as Record<FontKey, HTMLInputElement>;
+  const hintFamily = h('p', { class: 'hint' });
+  const hintPs = h('p', { class: 'hint' });
+  const hintFile = h('p', { class: 'hint' });
+  /** 入力途中の値で、書き出される名前 (英語名・PostScript 名・ファイル名) を示す。日本語の名前は ASCII に整えられる */
+  const renderFontHint = (): void => {
+    const v = (k: FontKey): string => fontInputs[k]?.value.trim() ?? '';
+    const r = ctrl.resolveFont({ familyName: v('familyName'), styleName: v('styleName'), postScriptName: v('postScriptName'), fileName: v('fileName') });
+    hintFamily.textContent = `書き出される名前 (英語): ${r.names.familyEn} ${r.names.styleName}${r.names.familyLocal ? `　日本語: ${r.names.familyLocal}` : ''}`;
+    hintPs.textContent = `PostScript 名 (半角英数字): ${r.names.postScriptName}`;
+    hintFile.textContent = `ファイル名: ${r.fileName}`;
+  };
+  const fontField = (key: FontKey, label: string, placeholder: string, maxlength?: number): HTMLElement => {
+    const input = h('input', { class: 'text-input', type: 'text', 'aria-label': label, placeholder, autocomplete: 'off', spellcheck: 'false', ...(maxlength ? { maxlength } : {}) });
+    fontInputs[key] = input;
+    input.addEventListener('input', renderFontHint);
+    input.addEventListener('change', () => {
+      const changed = ctrl.setFontSettings({ [key]: input.value });
+      if (!changed && key === 'vendorId' && input.value.trim() !== (ctrl.fontSettings.vendorId ?? '')) helpers.toast('ベンダー ID は半角英数字・記号 1〜4 文字で入力してください');
+      syncFont(); // 整えられた値 (前後の空白の除去など) を入力欄へ戻す
+    });
+    return h('label', { class: 'field' }, h('span', { class: 'field-label' }, label), input);
+  };
+  const weightSel = h('select', { class: 'text-input', 'aria-label': 'ウェイト' }, ...WEIGHT_CLASSES.map((w) => h('option', { value: String(w.value) }, `${w.value}  ${w.label}`)));
+  weightSel.addEventListener('change', () => ctrl.setFontSettings({ weightClass: Number(weightSel.value) }));
+  const licenseBtns = LICENSE_PRESETS.map((l) => {
+    const b = h('button', { class: 'btn', type: 'button', 'aria-label': `ライセンスを ${l.label} にする` }, l.label);
+    b.addEventListener('click', () => {
+      ctrl.setFontSettings({ license: l.text, licenseUrl: l.url });
+      helpers.toast(`ライセンスを ${l.label} にしました`);
+    });
+    return b;
+  });
+  const fontGroup = h(
+    'section',
+    { class: 'group' },
+    h('h3', { class: 'group-title' }, 'フォントの設定'),
+    h('p', { class: 'summary' }, '書き出す .otf の名前と情報です。作業用のプロジェクト名 (プロジェクト一覧) とは別に保存されます。空欄の項目は、プロジェクト名や標準の値になります。'),
+    fontField('familyName', 'ファミリー名', 'プロジェクト名を使う'),
+    fontField('styleName', 'スタイル', 'Regular'),
+    h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'ウェイト'), weightSel),
+    fontField('postScriptName', 'PostScript 名', '自動 (ファミリー名-スタイル)'),
+    hintFamily,
+    hintPs,
+    fontField('fileName', '出力ファイル名', '自動 (PostScript 名)'),
+    hintFile,
+    fontField('version', 'バージョン', 'Version 0.1'),
+    fontField('vendorId', 'ベンダー ID (4 文字)', '例: RZCH', 4),
+    fontField('designer', '作者', ''),
+    fontField('copyright', '著作権', '例: © 2026 名前'),
+    fontField('license', 'ライセンス', ''),
+    h('div', { class: 'btn-row', role: 'group', 'aria-label': 'ライセンスの定型' }, ...licenseBtns),
+    fontField('licenseUrl', 'ライセンスの URL', 'https://'),
+  );
+  const syncFont = (): void => {
+    const f = ctrl.fontSettings;
+    for (const k of Object.keys(fontInputs) as FontKey[]) fontInputs[k].value = f[k] ?? '';
+    const w = String(f.weightClass ?? DEFAULT_WEIGHT_CLASS);
+    if (!Array.from(weightSel.options).some((o) => o.value === w)) weightSel.append(h('option', { value: w }, w)); // 読み込んだデータの定型外のウェイト
+    weightSel.value = w;
+    renderFontHint();
+  };
+
   // ---- 試し打ち: 任意のテキストを、書き出したフォントで表示し、文字ごとのグリフ (合字・.notdef) を解析して示す ----
   const trialInput = h('input', { class: 'text-input', type: 'text', placeholder: '試し打ち (例: より あ𠮷ん / U+3042 U+3088)', 'aria-label': '試し打ちのテキスト', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
   const trialView = h('div', { class: 'trial-view', 'aria-label': '試し打ちの表示' });
@@ -209,6 +275,7 @@ export function createSettings(ctrl: StudioController, helpers: SettingsHelpers)
       h('section', { class: 'group' }, h('h3', { class: 'group-title' }, 'ペンの詳細'), summary, paramsBox, h('div', { class: 'btn-row' }, resetBtn), h('div', { class: 'field-row' }, nameInput, saveAs), h('div', { class: 'btn-row' }, overwrite, del), msg),
       h('section', { class: 'group' }, h('h3', { class: 'group-title' }, '表示'), sw.glass.el, sw.guideEm.el, sw.guideFace.el, sw.guideBaseline.el, sw.guideCenter.el),
       h('section', { class: 'group' }, h('h3', { class: 'group-title' }, '太字・細字の案'), h('p', { class: 'summary' }, '右ペインの「案」から、いまの案を元に太字・細字の案を自動で作れます。全ストロークの幅へ、ここで決めた分を足し引きします (元の案は変わりません)。'), weightStep.el),
+      fontGroup,
       h('section', { class: 'group' }, h('h3', { class: 'group-title' }, '書き出しと保存'), hintSw.el, h('div', { class: 'btn-row ppem-row', role: 'group', 'aria-label': '格子の細かさ' }, ...ppemBtns), h('p', { class: 'summary' }, '小さな文字の太さムラを抑えます。線が少し動くので、既定ではオフです。ppem が小さいほど格子が粗く、動きが大きくなります。'), saveStatus, data, h('div', { class: 'btn-row' }, checkBtn), checkOut, h('div', { class: 'trial' }, trialInput, trialView, trialTrace)),
     ),
   );
@@ -287,6 +354,7 @@ export function createSettings(ctrl: StudioController, helpers: SettingsHelpers)
       previouslyFocused = document.activeElement;
       syncPen();
       syncPrefs();
+      syncFont();
       syncSave();
       msg.textContent = '';
       el.hidden = false;
@@ -300,6 +368,7 @@ export function createSettings(ctrl: StudioController, helpers: SettingsHelpers)
       if (el.hidden) return;
       if (reason === 'pen' || reason === 'presets' || reason === 'project') syncPen();
       if (reason === 'prefs' || reason === 'project') syncPrefs();
+      if (reason === 'project' || reason === 'store:setFontSettings' || reason === 'store:setTitle') syncFont();
       if (reason === 'save' || reason.startsWith('store:')) syncSave();
     },
   };

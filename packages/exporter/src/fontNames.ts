@@ -83,3 +83,24 @@ export function resolveFontNames(input: { family: string; style?: string; postSc
     postScriptName: ps,
   };
 }
+
+/** ダウンロードするファイル名の本体の最大長 */
+export const MAX_FILE_BASE_LENGTH = 100;
+
+/**
+ * 出力ファイル名にする: ファイル名に使えない文字 (`\ / : * ? " < > |` と制御文字) を除き、前後の空白とドットを落とし、
+ * 末尾の `.otf` (大文字小文字不問) は一度外してから付け直す。空になれば fallbackBase。日本語のファイル名は可。
+ */
+export function resolveOutputFileName(raw: string | undefined, fallbackBase: string): string {
+  const clean = (v: string): string => {
+    let t = '';
+    for (const ch of v) {
+      const c = ch.codePointAt(0)!;
+      if (c < 32 || c === 127 || '\\/:*?"<>|'.includes(ch)) continue;
+      t += ch;
+    }
+    t = t.trim().replace(/\.otf$/i, '').replace(/^[\s.]+|[\s.]+$/g, '');
+    return Array.from(t).slice(0, MAX_FILE_BASE_LENGTH).join('').trim();
+  };
+  return `${clean(raw ?? '') || clean(fallbackBase) || FALLBACK_POSTSCRIPT_NAME}.otf`;
+}

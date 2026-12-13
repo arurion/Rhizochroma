@@ -191,6 +191,9 @@ button, input { font: inherit; color: inherit; }
 .project-btn { margin-bottom: 8px; border-radius: var(--radius); background: rgb(255 255 255 / 0.6); box-shadow: var(--highlight), 0 0 0 1px var(--edge); font-weight: 600; }
 .row.is-renaming { padding-left: 0; }
 .row.is-renaming .text-input { min-height: 36px; font-size: 15px; margin: 4px 0 4px var(--row-pad-x); }
+.field { display: grid; gap: 4px; margin: 8px var(--row-pad-x); }
+.field-label { font-size: 13px; color: var(--text-sub); }
+select.text-input { appearance: auto; }
 .trial { display: grid; gap: 8px; margin: 8px var(--row-pad-x); }
 .trial-view { min-height: 64px; padding: 8px 4px; font-size: 40px; line-height: 1.4; overflow-wrap: anywhere; font-feature-settings: 'liga' 1; font-variant-ligatures: common-ligatures; }
 .liga { margin-top: 12px; padding-top: 4px; }

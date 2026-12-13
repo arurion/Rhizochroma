@@ -714,6 +714,81 @@ describe('Studio (スモーク: 実際にマウントして操作する)', () =>
     expect(modal.querySelector('.trial-view')!.textContent).toBe('');
   });
 
+  it('フォントの設定: 詳細設定の中に入力欄があり、確定すると保存される。書き出される名前 (ASCII に整えたもの) が入力中に更新される', () => {
+    Array.from(root.querySelectorAll<HTMLButtonElement>('button.btn')).find((b) => b.textContent?.includes('詳細設定'))!.click();
+    const modal = q('.modal');
+    const input = (label: string) => modal.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
+    const hints = () => Array.from(modal.querySelectorAll('.hint')).map((e) => e.textContent ?? '').join('\n');
+    const fire = (el: Element, type: 'input' | 'change') => el.dispatchEvent(new Event(type, { bubbles: true }));
+
+    // 日本語のファミリー名: 英語名・PostScript 名は ASCII の既定になり、日本語の名前も示される。入力中は保存されない
+    input('ファミリー名').value = '手書き体';
+    fire(input('ファミリー名'), 'input');
+    expect(hints()).toContain('Rhizochroma Font Regular');
+    expect(hints()).toContain('日本語: 手書き体');
+    expect(hints()).toContain('PostScript 名 (半角英数字): RhizochromaFont-Regular');
+    expect(ctrl.fontSettings).toEqual({});
+    fire(input('ファミリー名'), 'change');
+    expect(ctrl.fontSettings.familyName).toBe('手書き体');
+
+    // 英語のファミリー名・スタイル・出力ファイル名
+    input('ファミリー名').value = 'Tegaki Sans';
+    fire(input('ファミリー名'), 'change');
+    input('スタイル').value = 'Bold';
+    fire(input('スタイル'), 'change');
+    input('出力ファイル名').value = '手書きサンズ.otf';
+    fire(input('出力ファイル名'), 'input');
+    expect(hints()).toContain('PostScript 名 (半角英数字): TegakiSans-Bold');
+    expect(hints()).toContain('ファイル名: 手書きサンズ.otf');
+    fire(input('出力ファイル名'), 'change');
+    expect(ctrl.exportOtf().name).toBe('手書きサンズ.otf');
+
+    // ウェイト (定型) と、バージョン・作者・著作権
+    const weight = modal.querySelector<HTMLSelectElement>('select[aria-label="ウェイト"]')!;
+    expect(weight.value).toBe('400'); // 既定は Regular
+    weight.value = '700';
+    fire(weight, 'change');
+    expect(ctrl.fontSettings.weightClass).toBe(700);
+    input('バージョン').value = 'Version 1.0';
+    fire(input('バージョン'), 'change');
+    input('作者').value = '手書 太郎';
+    fire(input('作者'), 'change');
+    expect(ctrl.fontSettings).toMatchObject({ version: 'Version 1.0', designer: '手書 太郎', styleName: 'Bold' });
+
+    // ベンダー ID: 5 文字以上は入力できない (maxlength)。不正な値 (全角) は保存されず、入力欄は保存済みの値に戻る
+    expect(input('ベンダー ID (4 文字)').maxLength).toBe(4);
+    input('ベンダー ID (4 文字)').value = 'RZCH';
+    fire(input('ベンダー ID (4 文字)'), 'change');
+    expect(ctrl.fontSettings.vendorId).toBe('RZCH');
+    input('ベンダー ID (4 文字)').value = '日本';
+    fire(input('ベンダー ID (4 文字)'), 'change');
+    expect(ctrl.fontSettings.vendorId).toBe('RZCH');
+    expect(input('ベンダー ID (4 文字)').value).toBe('RZCH');
+    expect(document.body.textContent).toContain('ベンダー ID は半角');
+
+    // ライセンスの定型: 本文と URL が入る
+    modal.querySelector<HTMLButtonElement>('button[aria-label="ライセンスを SIL OFL 1.1 にする"]')!.click();
+    expect(ctrl.fontSettings.license).toContain('SIL Open Font License, Version 1.1');
+    expect(ctrl.fontSettings.licenseUrl).toBe('https://openfontlicense.org');
+    expect(input('ライセンスの URL').value).toBe('https://openfontlicense.org');
+    expect(input('ライセンス').value).toContain('SIL Open Font License');
+
+    // 空にすると設定から外れ、標準の値に戻る
+    input('スタイル').value = '';
+    fire(input('スタイル'), 'change');
+    expect(ctrl.fontSettings.styleName).toBeUndefined();
+    expect(hints()).toContain('Tegaki Sans Regular');
+  });
+
+  it('フォントの設定: 作業用のプロジェクト名 (プロジェクト一覧) とは別。プロジェクトを切り替えると、そのプロジェクトの値が入る', () => {
+    ctrl.setFontSettings({ familyName: 'First' });
+    Array.from(root.querySelectorAll<HTMLButtonElement>('button.btn')).find((b) => b.textContent?.includes('詳細設定'))!.click();
+    const familyInput = q('.modal').querySelector<HTMLInputElement>('input[aria-label="ファミリー名"]')!;
+    expect(familyInput.value).toBe('First');
+    ctrl.setFontSettings({ familyName: 'Second' });
+    expect(familyInput.value).toBe('Second'); // 変更が入力欄へ反映される
+  });
+
   it('文字をゴミ箱へ → 左のゴミ箱に出て、復元で戻る。完全削除は確認を出し、キャンセルなら消えない', () => {
     ctrl.addGlyphs('あい');
     expect(root.querySelectorAll('.glyph-row')).toHaveLength(3);
