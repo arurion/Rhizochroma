@@ -1057,3 +1057,92 @@ describe('StudioController: 異体字の専用グリフ (フォーマット 1.4.
     expect(c.exportOtf().buffer.byteLength).toBeGreaterThan(0);
   });
 });
+
+describe('StudioController: 異体字 (IVS / SVS)', () => {
+  const draw = (c: StudioController, ch: string) => {
+    c.addGlyphs(ch);
+    c.commitStroke(raw(), 360);
+  };
+
+  it('addVariation: 選択子は VS 番号・VS17・U+E0101・0xE0101・選択子の文字そのもの、どれでも指定できる', () => {
+    const forms = ['18', 'VS18', 'vs18', 'vs 18', ' VS18 ', 'U+E0101', 'u+e0101', '0xE0101', '\u{E0101}']; // U+E0101 = VS18 (VS17 = U+E0100)
+    for (const f of forms) {
+      const { c } = make();
+      expect(c.addVariation('辻', f), f).toEqual({ ok: true, key: 'vs:U+8FBB+U+E0101', created: true });
+    }
+    const { c } = make();
+    expect(c.addVariation('辻', '1')).toMatchObject({ ok: true, key: 'vs:U+8FBB+U+FE00' }); // VS1 = U+FE00 (SVS)
+    expect(c.addVariation('辻', 'VS16')).toMatchObject({ ok: true, key: 'vs:U+8FBB+U+FE0F' });
+    expect(c.addVariation('辻', '256')).toMatchObject({ ok: true, key: 'vs:U+8FBB+U+E01EF' });
+    expect(c.addVariation('U+20BB7', 'U+FE01')).toMatchObject({ ok: true, key: 'vs:U+20BB7+U+FE01' }); // 基底もコードポイント表記
+  });
+
+  it('addVariation: 成功するとその専用グリフを開く。同じ組は exists で、既存を開く', () => {
+    const { c } = make();
+    expect(c.addVariation('辻', '18').ok).toBe(true);
+    expect(c.currentKey).toBe('vs:U+8FBB+U+E0101');
+    c.selectGlyph('.notdef');
+    expect(c.addVariation('辻', 'U+E0101')).toEqual({ ok: false, reason: 'exists', key: 'vs:U+8FBB+U+E0101' });
+    expect(c.currentKey).toBe('vs:U+8FBB+U+E0101');
+  });
+
+  it('addVariation: 不正な入力 (基底が 0・2 文字・無効、選択子が範囲外・選択子でない・文字として不正、基底が選択子)', () => {
+    const { c } = make();
+    expect(c.addVariation('', '18')).toEqual({ ok: false, reason: 'bad-base' });
+    expect(c.addVariation('辻辻', '18')).toEqual({ ok: false, reason: 'bad-base' });
+    expect(c.addVariation('U+D800', '18')).toEqual({ ok: false, reason: 'bad-base' });
+    for (const sel of ['', '0', '257', '999', 'U+3042', 'あ', 'abc', 'U+E01F0', 'VS']) expect(c.addVariation('辻', sel), sel).toEqual({ ok: false, reason: 'bad-selector' });
+    expect(c.addVariation('U+FE00', '1')).toEqual({ ok: false, reason: 'invalid' }); // 基底が選択子
+    expect(c.variationEntries()).toEqual([]);
+  });
+
+  it('variationEntries: 基底・選択子の順に並び、SVS / IVS・画数を持つ。ゴミ箱のものは出ない', () => {
+    const { c } = make();
+    c.addVariation('辻', '17'); // U+E0100
+    c.commitStroke(raw(), 360);
+    c.addVariation('辻', '1'); // U+FE00
+    c.addVariation('あ', '2'); // U+FE01
+    expect(c.variationEntries().map((v) => [v.label, v.kind, v.selectorLabel, v.strokeCount])).toEqual([
+      ['あ VS2', 'SVS', 'VS2 (U+FE01)', 0],
+      ['辻 VS1', 'SVS', 'VS1 (U+FE00)', 0],
+      ['辻 VS17', 'IVS', 'VS17 (U+E0100)', 1],
+    ]);
+  });
+
+  it('removeVariation: ゴミ箱へ。一覧から消え、ゴミ箱に入る (描いた内容は残る)', () => {
+    const { c } = make();
+    c.addVariation('辻', '18');
+    c.commitStroke(raw(), 360);
+    expect(c.removeVariation(0x8fbb, 0xe0101)).toBe(true);
+    expect(c.variationEntries()).toEqual([]);
+    expect(c.trashedGlyphs().map((g) => g.key)).toContain('vs:U+8FBB+U+E0101');
+    expect(c.trashedGlyphs().find((g) => g.key === 'vs:U+8FBB+U+E0101')!.strokeCount).toBe(1);
+  });
+
+  it('underlay: 異体字では基底文字を 1 スロット (横に縮めない) で返す。基底が未作成なら空。通常の文字は null', () => {
+    const { c } = make();
+    draw(c, '辻');
+    c.addVariation('辻', '18');
+    expect(c.underlay()!.map((u) => [u.slot, u.count, u.label, u.strokes.length])).toEqual([[0, 1, '辻', 1]]);
+    c.addVariation('あ', '18'); // 基底の「あ」は未作成
+    expect(c.underlay()!.map((u) => u.strokes.length)).toEqual([0]);
+    c.selectGlyph('U+8FBB');
+    expect(c.underlay()).toBeNull();
+  });
+
+  it('送り幅: 既定は基底文字の送り幅。suggestedAdvance は基底文字の送り幅 (未作成なら 1 em)', () => {
+    const { c } = make();
+    c.addGlyphs('辻');
+    c.setAdvanceWidth(740);
+    c.addVariation('辻', '18');
+    expect(c.advanceWidth).toBe(740);
+    expect(c.suggestedAdvance()).toBe(740);
+    c.setAdvanceWidth(900);
+    c.selectGlyph('U+8FBB');
+    c.setAdvanceWidth(500); // 基底を変えると、目安 (基底の送り幅) も変わる
+    c.selectGlyph('vs:U+8FBB+U+E0101');
+    expect(c.suggestedAdvance()).toBe(500);
+    c.addVariation('あ', '18');
+    expect(c.suggestedAdvance()).toBe(1000);
+  });
+});

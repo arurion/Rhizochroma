@@ -29,6 +29,8 @@ const PATHS = {
   move: '<path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3"/>',
   // 合字: 重なる 2 つの輪
   liga: '<circle cx="9" cy="12" r="5"/><circle cx="15" cy="12" r="5"/>',
+  // 異体字: ずれて重なる 2 枚
+  variant: '<rect x="4" y="4" width="11" height="11" rx="2"/><rect x="9" y="9" width="11" height="11" rx="2"/>',
   redraw: '<path d="M3 17c3-8 6-8 9-3s6 3 9-7"/><path d="M8 21l2-2 5-5"/>',
   fit: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
 } as const;

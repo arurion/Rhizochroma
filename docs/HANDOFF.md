@@ -3,7 +3,7 @@
 > 別セッションへ引き継ぐときは、まずこのファイルと `SPEC.md` を読むこと。
 > **作業のたびに「現在の状態」「次にやること」「決定事項」を更新してコミットする。**
 
-最終更新: 実機バグ修正 (fitting / sketchEdit) と「形を整える」の操作性改善を完了。**Step 6 進行中: 6-1〜6-4 (リガチャー・送り幅 UI・試し打ち)、文字コード入力 完了。次は 6-5b (異体字の UI) → 6-5c (cmap format 14 の書き出し)。6-5a (フォーマット 1.4.0) は完了。フォント名の OTS 修正とプロジェクト・フォント設定 (フォーマット 1.3.0) は完了。余力で Undo 履歴の IndexedDB 永続化**
+最終更新: 実機バグ修正 (fitting / sketchEdit) と「形を整える」の操作性改善を完了。**Step 6 進行中: 6-1〜6-4 (リガチャー・送り幅 UI・試し打ち)、文字コード入力 完了。次は **6-5c (cmap format 14 の書き出し)**。6-5a (フォーマット 1.4.0)・6-5b (異体字の UI) は完了。フォント名の OTS 修正とプロジェクト・フォント設定 (フォーマット 1.3.0) は完了。余力で Undo 履歴の IndexedDB 永続化**
 
 ## 現在の状態
 
@@ -224,7 +224,10 @@
 - [x] **6-4b 試し打ちプレビュー (完了)**: 詳細設定の「書き出しと保存」の「読み戻して確認」の下に、試し打ち欄 (入力 + 表示 + 文字ごとの解析)。入力は `parseGlyphInput` を通すのでコードポイント表記 (`U+3042`、`0x20BB7`、範囲) も使える (無効な値は無視して一覧する)。**表示**は、いま書き出すフォントを `FontFace` で読み込んで描く (入力から 250ms 後、`font-feature-settings: 'liga'`)。**解析**は、同じバッファを `exporter` の純関数 `traceText(buffer, text, script)` で読み戻し、文字ごとに「対応 / 合字 / 未登録 (.notdef)」とグリフ名を示す。**解析を別に持つ理由**: 未登録の文字はブラウザがシステムのフォールバックフォントで描くので、描画だけでは `.notdef` に気づけない。また `opentype.js` の `stringToGlyphs` はかな等に liga を適用しないため、`traceText` は OpenType の規則 (先頭グリフごとの集合を登録順に走査して最初の一致を採用) を自前で実装している。書き出せなかった合字の警告も併せて表示する。`FontFace` が無い環境 (テスト) では、表示できない旨を出し、解析だけ出す。
 - [ ] **6-5 異体字 (IVS / SVS, cmap Format 14)**: 設計は SPEC §3.3.3。
   - [x] **6-5a フォーマット 1.4.0 (完了)**: キャンバスのキー `vs:U+8FBB+U+E0101` (基底 + 選択子の**正規形のみ**)、`unicode: null`、グリフ名 `uni8FBB_uE0101` (基底と選択子のグリフ名を `_` でつなぐ。SVS は `uni8FBB_uniFE00`)、ラベル `辻 VS18`。選択子は SVS (`U+FE00..U+FE0F` = VS1〜16)・IVS (`U+E0100..U+E01EF` = VS17〜256) のみ。基底は Unicode スカラ値で、**選択子自身・単独サロゲートは不可**。`unicode.ts`: `variationSelectorKind` / `variationSelectorNumber` / `variationSelectorFromNumber` / `isVariationSequence` / `variationKey` / `parseVariationKey` / `variationGlyphName` / `variationLabel`。`schema.ts`: `createVariationCanvas(base, selector, variantId)` (送り幅 1 em)。キー自体が対応を表すので、合字のような規則の配列は持たない。検証: `unicode` が入っている・キーが不正な `vs:` キャンバスは拒否、グリフ名・ラベルが無ければキーから補う。**1.0〜1.3 は版が 1.4.0 に繰り上がるだけ**。既存の書き出しは `vs:` を `invalid-key` で読み飛ばして壊れない (テスト済み)。スタジオの一覧は `kind: 'variation'` (文字一覧では「異体字」、ヘッダーは「辻 VS18  異体字」)。
-  - [ ] **6-5b UI**: 左ペインに「異体字」セクション (合字と同じ開閉形式)。基底文字と選択子 (`U+E0101` 表記、または VS 番号 1〜256) → 追加。ストア `addVariation` / `removeVariation` (専用グリフ。ゴミ箱の連動は合字と同じ)。下絵ガイド = 基底文字を 1 スロット (横に縮めない) で薄く表示。送り幅の既定は基底文字の送り幅 (`suggestedAdvance`)。
+  - [x] **6-5b UI (完了)**:
+    - **ストア**: `addVariation(base, selector)` (専用グリフ `vs:…` を作る。送り幅の既定は**基底文字の送り幅**、基底が無ければ 1 em。同じ組は `exists` で既存を返し、ゴミ箱なら戻す。不正な組は `invalid`)、`removeVariation(base, selector)` (ゴミ箱へ。ストロークは残り、復元できる)。規則の配列は持たない (`ligatures` に影響しない)。履歴 (Undo) には載せない。
+    - **コントローラ**: `addVariation(baseText, selectorText)`。**選択子は VS 番号 (`18` / `VS18` / `vs 18`、1〜256)・コードポイント (`U+E0101` / `0xE0101`)・選択子の文字そのもの**のどれでも可。**番号の対応: VS1〜VS16 = U+FE00〜U+FE0F (SVS)、VS17〜VS256 = U+E0100〜U+E01EF (IVS)。つまり VS17 = U+E0100、U+E0101 = VS18** (実装・テストで取り違えやすい)。基底は 1 文字 (コードポイント表記可)。結果は `bad-base` / `bad-selector` / `invalid` (基底が選択子) / `exists` / ok。`variationEntries()` (基底・選択子の順、`SVS`/`IVS`・画数つき、ゴミ箱は除く)。`underlay()` は異体字では**基底文字を 1 スロット (横に縮めない) で**返す。`suggestedAdvance()` は異体字では基底文字の送り幅。
+    - **左ペイン**: 合字と同じ開閉セクション「異体字」(基底文字の入力 + 選択子の入力 → 追加。一覧の行で開く / 外す)。文字一覧では「異体字」と表示、ヘッダーは「辻 VS18  異体字」。右ペインの送り幅の「合わせる」ボタンは異体字では「基底文字の送り幅に合わせる」。
   - [ ] **6-5c 書き出し**: `cmap` Format 14 のバイナリ後処理 (SPEC §3.3.3 の手順)。**実物の OTS で必ず検証すること** (cmap を組み直すので)。
 - (余力) Undo/Redo 履歴の IndexedDB 永続化 (`history:<projectId>` 案)。
 
