@@ -789,6 +789,74 @@ describe('Studio (スモーク: 実際にマウントして操作する)', () =>
     expect(familyInput.value).toBe('Second'); // 変更が入力欄へ反映される
   });
 
+  it('異体字: 左ペインの「異体字」から追加 → 専用グリフが開き、基底文字が 1 スロットの下絵に出る。送り幅は基底に合わせられる。外すとゴミ箱へ', async () => {
+    ctrl.addGlyphs('辻');
+    ctrl.setAdvanceWidth(740);
+    ctrl.commitStroke(Array.from({ length: 8 }, (_, i) => ({ x: 200 + i * 40, y: 300, t: i * 10 })), 1000);
+    const left = q<HTMLElement>('.pane-left');
+    const section = Array.from(left.querySelectorAll<HTMLElement>('.liga')).find((s) => s.querySelector('.row-main')?.textContent === '異体字')!;
+    const toggle = section.querySelector<HTMLButtonElement>('.liga-toggle')!;
+    const body = section.querySelector<HTMLElement>('.liga-body')!;
+    expect(body.hidden).toBe(true);
+    toggle.click();
+    expect(body.hidden).toBe(false);
+    const base = body.querySelector<HTMLInputElement>('input[aria-label="異体字の基底文字"]')!;
+    const sel = body.querySelector<HTMLInputElement>('input[aria-label="異体字の選択子"]')!;
+    const form = body.querySelector<HTMLFormElement>('form')!;
+    const submit = (b: string, s: string) => {
+      base.value = b;
+      sel.value = s;
+      form.dispatchEvent(new Event('submit', { cancelable: true }));
+    };
+
+    submit('辻', '999');
+    expect(body.textContent).toContain('選択子は VS 番号');
+    submit('辻辻', '18');
+    expect(body.textContent).toContain('基底の文字は 1 文字');
+    submit('U+FE00', '1');
+    expect(body.textContent).toContain('異体字選択子そのものは使えません');
+    expect(ctrl.variationEntries()).toHaveLength(0);
+
+    submit('辻', 'U+E0101');
+    expect(ctrl.currentKey).toBe('vs:U+8FBB+U+E0101');
+    expect(section.querySelector('.liga-toggle .row-sub')!.textContent).toBe('1');
+    const row = body.querySelector<HTMLElement>('.liga-row')!;
+    expect(row.querySelector('.row-main')!.textContent).toBe('辻 VS18');
+    expect(row.querySelector('.row-sub')!.textContent).toContain('IVS');
+    expect(row.querySelector('.row-sub')!.textContent).toContain('U+E0101');
+    // 文字一覧では「異体字」と表示され (.notdef ではない)、ゴミ箱ボタンがある
+    const glyphRow = left.querySelector<HTMLElement>('.glyph-row[data-key="vs:U+8FBB+U+E0101"]')!;
+    expect(glyphRow.querySelector('.row-main')!.textContent).toBe('異体字');
+    expect(glyphRow.querySelector('.icon-btn')).not.toBeNull();
+    expect(document.body.textContent).toContain('辻 VS18  異体字');
+    // 送り幅の既定は基底文字の送り幅
+    expect(ctrl.advanceWidth).toBe(740);
+
+    // 下絵ガイド: 基底の「辻」が 1 スロット (横に縮めない) で出る
+    await new Promise((r) => setTimeout(r, 40));
+    expect(root.querySelectorAll('.underlay')).toHaveLength(1);
+    expect(root.querySelector('.underlay')!.getAttribute('transform')).toBe('translate(0 0) scale(1 1)');
+    expect(root.querySelectorAll('.underlay .underlay-path')).toHaveLength(1);
+    expect(root.querySelectorAll('.underlay-split')).toHaveLength(0); // スロットが 1 つなので境目なし
+
+    // 送り幅: 基底文字の送り幅に合わせるボタン
+    const sum = Array.from(root.querySelectorAll<HTMLButtonElement>('.pane-right .btn')).find((b) => b.textContent?.includes('基底文字の送り幅'))!;
+    expect(sum.hidden).toBe(false);
+    ctrl.setAdvanceWidth(1200);
+    expect(sum.disabled).toBe(false);
+    sum.click();
+    expect(ctrl.advanceWidth).toBe(740);
+
+    // 同じ組はもう作らない
+    submit('辻', '18');
+    expect(body.querySelectorAll('.liga-row')).toHaveLength(1);
+
+    // 外す → 一覧から消え、ゴミ箱に入る
+    btn(body.querySelector<HTMLElement>('.liga-row')!, '異体字「辻 VS18」を外す').click();
+    expect(body.querySelectorAll('.liga-row')).toHaveLength(0);
+    expect(ctrl.trashedGlyphs().map((g) => g.key)).toContain('vs:U+8FBB+U+E0101');
+  });
+
   it('文字をゴミ箱へ → 左のゴミ箱に出て、復元で戻る。完全削除は確認を出し、キャンセルなら消えない', () => {
     ctrl.addGlyphs('あい');
     expect(root.querySelectorAll('.glyph-row')).toHaveLength(3);

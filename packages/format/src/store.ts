@@ -1,9 +1,9 @@
 import { buildStrokeOutline, sanitizeStrokeOptions, type PathCommand, type RawPoint, type StrokeOptions } from '@rhizochroma/core';
 import { sanitizeFontSettings, type FontSettings } from './fontSettings';
-import { activeVariant, createCanvasForCodePoint, createLigatureCanvas, type Canvas, type LigatureRule, type Project, type Stroke, type Variant } from './schema';
+import { activeVariant, createCanvasForCodePoint, createLigatureCanvas, createVariationCanvas, type Canvas, type LigatureRule, type Project, type Stroke, type Variant } from './schema';
 import { insertAt, removeAt, updateOptionsById } from './strokeList';
 import { popLast, purgeGlyph as purgeGlyphList, restoreVariant as restoreVariantBox, softDeleteOne, softDeleteVariantSafe } from './trash';
-import { NOTDEF_KEY, glyphKey, isLigatureSequence, isUnicodeScalar, ligaKey, parseLigaKey } from './unicode';
+import { NOTDEF_KEY, glyphKey, isLigatureSequence, isUnicodeScalar, isVariationSequence, ligaKey, parseLigaKey, variationKey } from './unicode';
 
 /** 送り幅の上限 (EM 1000 基準)。合字の横長のグリフでも足りる大きさ */
 export const MAX_ADVANCE_WIDTH = 4000;
@@ -186,6 +186,30 @@ export class ProjectStore {
     this.#setCanvas(key, { ...c, advanceWidth: w });
     this.#notify('setAdvanceWidth');
     return true;
+  }
+
+  // ---- 異体字 (Unicode 異体字シーケンス: SVS / IVS)。専用グリフ `vs:…` だけで表す (規則の配列は持たない)。履歴には載せない ----
+
+  /** 異体字の専用グリフを作る。すでにあれば作らず、そのキーを返す (ゴミ箱に入っていれば戻す)。送り幅の既定は基底文字の送り幅。 */
+  addVariation(base: number, selector: number): { ok: true; key: string; created: boolean } | { ok: false; reason: 'invalid' } | { ok: false; reason: 'exists'; key: string } {
+    if (!isVariationSequence(base, selector)) return { ok: false, reason: 'invalid' };
+    const key = variationKey(base, selector);
+    const existing = this.#project.canvases[key];
+    if (existing) {
+      if (existing.deletedAt !== null) this.restoreGlyph(key);
+      return { ok: false, reason: 'exists', key };
+    }
+    const vid = this.#project.nextVariantId;
+    const canvas = { ...createVariationCanvas(base, selector, vid), advanceWidth: this.#project.canvases[glyphKey(base)]?.advanceWidth ?? 1000 };
+    this.#project = { ...this.#project, nextVariantId: vid + 1, canvases: { ...this.#project.canvases, [key]: canvas } };
+    this.#notify('addVariation');
+    return { ok: true, key, created: true };
+  }
+
+  /** 異体字の専用グリフをゴミ箱へ移す (ストロークは消えない。ゴミ箱から戻せる)。 */
+  removeVariation(base: number, selector: number): boolean {
+    if (!isVariationSequence(base, selector)) return false;
+    return this.softDeleteGlyph(variationKey(base, selector));
   }
 
   // ---- 合字 (OpenType liga / GSUB LookupType 4)。履歴 (Undo) には載せない (文字の追加と同じ扱い) ----

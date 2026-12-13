@@ -41,6 +41,10 @@ import {
   overwritePreset,
   isLigaKey,
   isVariationKey,
+  parseVariationKey,
+  variationSelectorFromNumber,
+  variationSelectorKind,
+  variationSelectorNumber,
   sanitizeFontSettings,
   type FontSettings,
   ligaKey,
@@ -360,13 +364,53 @@ export class StudioController {
    */
   underlay(): { slot: number; count: number; label: string; strokes: Stroke[] }[] | null {
     const key = this.#key;
-    const rule = parseLigaKey(key) ? { sequence: parseLigaKey(key)! } : this.#store.ligatures.find((r) => r.target === key);
+    const vs = parseVariationKey(key);
+    // 異体字は基底文字の 1 スロット (横に縮めない)。合字は構成文字のスロット
+    const rule = vs ? { sequence: [vs.base] } : parseLigaKey(key) ? { sequence: parseLigaKey(key)! } : this.#store.ligatures.find((r) => r.target === key);
     if (!rule) return null;
     const canvases = this.#store.project.canvases;
     return rule.sequence.map((cp, slot) => {
       const c = canvases[glyphKey(cp)];
       return { slot, count: rule.sequence.length, label: String.fromCodePoint(cp), strokes: c && c.deletedAt === null ? activeStrokes(c).filter((s) => s.visible) : [] };
     });
+  }
+
+  // ---- 異体字 (Unicode 異体字シーケンス: SVS / IVS) ----
+  /** 異体字の専用グリフの一覧 (ゴミ箱のものは除く) */
+  variationEntries(): { key: string; base: number; selector: number; label: string; selectorLabel: string; kind: 'SVS' | 'IVS'; strokeCount: number }[] {
+    const out: ReturnType<StudioController['variationEntries']> = [];
+    for (const [key, c] of Object.entries(this.#store.project.canvases)) {
+      const v = parseVariationKey(key);
+      if (!v || c.deletedAt !== null) continue;
+      const n = variationSelectorNumber(v.selector)!;
+      out.push({ key, ...v, label: c.label, selectorLabel: `VS${n} (${glyphKey(v.selector)})`, kind: variationSelectorKind(v.selector) === 'svs' ? 'SVS' : 'IVS', strokeCount: activeStrokes(c).length });
+    }
+    return out.sort((a, b) => a.base - b.base || a.selector - b.selector);
+  }
+  /**
+   * 異体字を追加する。`baseText` は基底の文字 1 つ (コードポイント表記も可)、`selectorText` は選択子:
+   * VS 番号 (`17` / `VS17`、1〜256) か、コードポイント (`U+E0101` / `0xE0101`) か、選択子の文字そのもの。
+   * 成功 (と、すでにある場合) は、その専用グリフを開く。
+   */
+  addVariation(baseText: string, selectorText: string): { ok: true; key: string; created: boolean } | { ok: false; reason: 'bad-base' | 'bad-selector' | 'invalid' | 'exists'; key?: string } {
+    const b = parseGlyphInput(baseText.trim());
+    if (b.invalid.length > 0 || b.scalars.length !== 1) return { ok: false, reason: 'bad-base' };
+    const t = selectorText.trim();
+    const num = /^(?:vs\s*)?(\d{1,3})$/i.exec(t);
+    let selector: number | null = null;
+    if (num) selector = variationSelectorFromNumber(Number(num[1]));
+    else {
+      const s = parseGlyphInput(t);
+      if (s.invalid.length === 0 && s.scalars.length === 1 && variationSelectorKind(s.scalars[0]!) !== null) selector = s.scalars[0]!;
+    }
+    if (selector === null) return { ok: false, reason: 'bad-selector' };
+    const r = this.#store.addVariation(b.scalars[0]!, selector);
+    if (r.ok || r.reason === 'exists') this.selectGlyph(r.key);
+    return r.ok ? r : r.reason === 'exists' ? { ok: false, reason: 'exists', key: r.key } : { ok: false, reason: 'invalid' };
+  }
+  /** 異体字の専用グリフをゴミ箱へ移す (描いた内容は残る)。 */
+  removeVariation(base: number, selector: number): boolean {
+    return this.#store.removeVariation(base, selector);
   }
 
   // ---- 送り幅 (advanceWidth) ----
@@ -412,7 +456,8 @@ export class StudioController {
    */
   suggestedAdvance(): number | null {
     const key = this.#key;
-    const own = parseLigaKey(key);
+    const vs = parseVariationKey(key);
+    const own = vs ? [vs.base] : parseLigaKey(key);
     const seq = own ?? this.#store.ligatures.find((r) => r.target === key)?.sequence;
     if (!seq) return null;
     const canvases = this.#store.project.canvases;

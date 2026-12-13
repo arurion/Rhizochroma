@@ -121,12 +121,69 @@ export function createLeftPane(ctrl: StudioController, helpers: PaneHelpers): Pa
     if (list.length === 0) ligaRows.append(h('p', { class: 'summary' }, 'まだありません。2 文字以上の並びを、1 つのグリフにできます'));
   };
 
+  // ---- 異体字 (Unicode 異体字シーケンス: 基底文字 + 異体字選択子): 合字と同じ開閉セクション ----
+  const vsCount = h('span', { class: 'row-sub' });
+  const vsToggle = h('button', { class: 'row liga-toggle', type: 'button', 'aria-expanded': 'false' }, icon('variant'), h('span', { class: 'row-main' }, '異体字'), vsCount);
+  const vsBase = h('input', { class: 'text-input', type: 'text', placeholder: '基底の文字 (1 文字。例: 辻)', 'aria-label': '異体字の基底文字', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
+  const vsSelector = h('input', { class: 'text-input', type: 'text', placeholder: '選択子 (VS 番号 1〜256 か、U+E0101)', 'aria-label': '異体字の選択子', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
+  const vsStatus = h('p', { class: 'hint', 'aria-live': 'polite' });
+  const vsForm = h('form', { class: 'liga-form' }, vsBase, vsSelector, h('button', { class: 'btn btn-primary', type: 'submit' }, icon('plus'), h('span', null, '異体字を追加')));
+  const vsRows = h('div', { class: 'rows', role: 'list' });
+  const vsBody = h('div', { class: 'liga-body', hidden: true }, vsForm, vsStatus, vsRows);
+  vsToggle.addEventListener('click', () => {
+    const open = vsBody.hidden;
+    vsBody.hidden = !open;
+    vsToggle.setAttribute('aria-expanded', String(open));
+  });
+  vsForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const r = ctrl.addVariation(vsBase.value, vsSelector.value);
+    if (r.ok) {
+      helpers.toast('異体字を追加しました。キャンバスに描いてください (基底の文字が下絵に出ます)');
+      vsBase.value = '';
+      vsSelector.value = '';
+      vsStatus.textContent = '';
+      helpers.closeDrawer();
+    } else {
+      vsStatus.textContent =
+        r.reason === 'exists'
+          ? 'その組の異体字は追加済みです (開きました)'
+          : r.reason === 'bad-base'
+            ? '基底の文字は 1 文字で入力してください'
+            : r.reason === 'bad-selector'
+              ? '選択子は VS 番号 (1〜256) か U+E0100〜U+E01EF / U+FE00〜U+FE0F で入力してください'
+              : '基底の文字に、異体字選択子そのものは使えません';
+      if (r.reason === 'exists') helpers.closeDrawer();
+    }
+  });
+  const renderVariations = (): void => {
+    clear(vsRows);
+    const list = ctrl.variationEntries();
+    vsCount.textContent = String(list.length);
+    for (const v of list) {
+      const row = h(
+        'div',
+        { class: 'row has-actions liga-row', role: 'listitem', 'data-key': v.key },
+        h('button', { class: 'row-hit', type: 'button' }, h('span', { class: 'row-main' }, v.label), h('span', { class: 'row-sub' }, `${v.kind} · ${v.selectorLabel}${v.strokeCount > 0 ? ` · ${v.strokeCount} 画` : ''}`)),
+        iconButton('trash', `異体字「${v.label}」を外す`, () => {
+          if (ctrl.removeVariation(v.base, v.selector)) helpers.toast(`異体字「${v.label}」を外しました (描いた内容はゴミ箱にあります)`);
+        }),
+      );
+      row.querySelector('.row-hit')!.addEventListener('click', () => {
+        ctrl.selectGlyph(v.key);
+        helpers.closeDrawer();
+      });
+      vsRows.append(row);
+    }
+    if (list.length === 0) vsRows.append(h('p', { class: 'summary' }, 'まだありません。基底の文字に、異体字選択子を組み合わせた字形を作れます'));
+  };
+
   const el = h(
     'aside',
     { class: 'pane pane-left glass', 'aria-label': '文字' },
     head('文字', helpers.closeDrawer),
     h('div', { class: 'pane-tools' }, projectBtn, form, status),
-    h('div', { class: 'pane-body content' }, rows, h('div', { class: 'liga' }, ligaToggle, ligaBody), h('div', { class: 'trash' }, trashToggle, trashRows)),
+    h('div', { class: 'pane-body content' }, rows, h('div', { class: 'liga' }, ligaToggle, ligaBody), h('div', { class: 'liga' }, vsToggle, vsBody), h('div', { class: 'trash' }, trashToggle, trashRows)),
   );
 
   const renderGlyphs = (): void => {
@@ -213,6 +270,7 @@ export function createLeftPane(ctrl: StudioController, helpers: PaneHelpers): Pa
   renderGlyphs();
   renderTrash();
   renderLigatures();
+  renderVariations();
   syncProject();
   return {
     el,
@@ -222,6 +280,7 @@ export function createLeftPane(ctrl: StudioController, helpers: PaneHelpers): Pa
         renderGlyphs();
         renderTrash();
         renderLigatures();
+        renderVariations();
       }
     },
   };
@@ -296,6 +355,7 @@ export function createRightPane(ctrl: StudioController, helpers: PaneHelpers): P
     advance.set(ctrl.advanceWidth);
     const s = ctrl.suggestedAdvance();
     advanceSum.hidden = s === null;
+    advanceSum.textContent = ctrl.currentKey.startsWith('vs:') ? '基底文字の送り幅に合わせる' : '構成文字の合計に合わせる';
     advanceSum.disabled = s === null || s === ctrl.advanceWidth;
   };
 
