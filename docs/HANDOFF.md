@@ -3,7 +3,7 @@
 > 別セッションへ引き継ぐときは、まずこのファイルと `SPEC.md` を読むこと。
 > **作業のたびに「現在の状態」「次にやること」「決定事項」を更新してコミットする。**
 
-最終更新: 実機バグ修正 (fitting / sketchEdit) と「形を整える」の操作性改善を完了。**Step 6 進行中: 6-1〜6-4 (リガチャー・送り幅 UI・試し打ち)、文字コード入力 完了。次は **6-5c (cmap format 14 の書き出し)**。6-5a (フォーマット 1.4.0)・6-5b (異体字の UI) は完了。フォント名の OTS 修正とプロジェクト・フォント設定 (フォーマット 1.3.0) は完了。余力で Undo 履歴の IndexedDB 永続化**
+最終更新: 実機バグ修正 (fitting / sketchEdit) と「形を整える」の操作性改善を完了。**Step 6 進行中: 6-1〜6-4 (リガチャー・送り幅 UI・試し打ち)、文字コード入力 完了。**Step 6 は 6-5c まで完了** (リガチャー・送り幅・試し打ち・異体字 IVS/SVS)。残りは余力枠 (Undo 履歴の IndexedDB 永続化) と、実機での確認。フォント名の OTS 修正とプロジェクト・フォント設定 (フォーマット 1.3.0) は完了。余力で Undo 履歴の IndexedDB 永続化**
 
 ## 現在の状態
 
@@ -228,7 +228,13 @@
     - **ストア**: `addVariation(base, selector)` (専用グリフ `vs:…` を作る。送り幅の既定は**基底文字の送り幅**、基底が無ければ 1 em。同じ組は `exists` で既存を返し、ゴミ箱なら戻す。不正な組は `invalid`)、`removeVariation(base, selector)` (ゴミ箱へ。ストロークは残り、復元できる)。規則の配列は持たない (`ligatures` に影響しない)。履歴 (Undo) には載せない。
     - **コントローラ**: `addVariation(baseText, selectorText)`。**選択子は VS 番号 (`18` / `VS18` / `vs 18`、1〜256)・コードポイント (`U+E0101` / `0xE0101`)・選択子の文字そのもの**のどれでも可。**番号の対応: VS1〜VS16 = U+FE00〜U+FE0F (SVS)、VS17〜VS256 = U+E0100〜U+E01EF (IVS)。つまり VS17 = U+E0100、U+E0101 = VS18** (実装・テストで取り違えやすい)。基底は 1 文字 (コードポイント表記可)。結果は `bad-base` / `bad-selector` / `invalid` (基底が選択子) / `exists` / ok。`variationEntries()` (基底・選択子の順、`SVS`/`IVS`・画数つき、ゴミ箱は除く)。`underlay()` は異体字では**基底文字を 1 スロット (横に縮めない) で**返す。`suggestedAdvance()` は異体字では基底文字の送り幅。
     - **左ペイン**: 合字と同じ開閉セクション「異体字」(基底文字の入力 + 選択子の入力 → 追加。一覧の行で開く / 外す)。文字一覧では「異体字」と表示、ヘッダーは「辻 VS18  異体字」。右ペインの送り幅の「合わせる」ボタンは異体字では「基底文字の送り幅に合わせる」。
-  - [ ] **6-5c 書き出し**: `cmap` Format 14 のバイナリ後処理 (SPEC §3.3.3 の手順)。**実物の OTS で必ず検証すること** (cmap を組み直すので)。
+  - [x] **6-5c 書き出し (完了)**: `exporter/src/cmapFormat14.ts` の `appendCmapFormat14(buffer, mappings)`。
+    - **手順**: sfnt のテーブルディレクトリを読み、cmap に encoding record `(0, 5)` を (platform, encoding) の昇順の位置へ差し込む。**ヘッダーが 8 バイト伸びるので既存の record の offset を +8** (Format 4 / 12 のサブテーブルは内部に絶対位置を持たないので、バイト列はそのまま動かせる)。Format 14 のサブテーブル (Default UVS なし、選択子ごとに Non-Default UVS、基底の昇順) を cmap の末尾に置く。cmap の長さが変わるので、**ファイルを組み直し** (元のテーブルの並びを保つ)、全テーブルの checkSum と `head.checkSumAdjustment` (= 0xB1B0AFBA − 全体の和) を計算し直す。異体字が無ければ入力をそのまま返す。(0,5) が既にある・cmap が無い・壊れた sfnt は例外。
+    - **`buildFont`**: 異体字のキャンバス (`vs:…`) を、unicode なしのグリフ (グリフ名 `uni8FBB_uE0101`。キャンバスの名前が不正・重複なら作り直す) として追加し、`BuiltFont.variations` (`{ base, selector, glyph }`) に集める。ゴミ箱・描画なしは書き出さない (`includeEmpty` なら描画なしも)。**基底の文字のグリフが無いときは警告** (`variation-base-missing`: 基底ごとブラウザが別フォントへ切り替えるので、異体字は使われない。組自体は書き出す)。
+    - **書き出しの入口は `BuiltFont.toArrayBuffer()` / `buildFontBuffer()`** (Format 14 つき)。**`built.font.toArrayBuffer()` は opentype.js の出力そのままで、異体字を含まない** (これまでの呼び出しは合字だけなので互換)。スタジオの `exportOtf` は `toArrayBuffer()` を使い、`variationCount` を返す (書き出しのトーストに「異体字 N 件」)。
+    - **試し打ち**: `traceText` が基底 + 選択子を `kind: 'variation'` (表示「異体字」) として解析する。組の無い選択子は無視して基底のグリフ (`char`)、未登録の基底は `.notdef`。入力にコードポイント表記 (`辻U+E0101`) が使える。
+    - **検証 (実施済み)**: ① バイト列の単体テスト (手計算との照合、昇順・重複の扱い、範囲外は例外)。② **独立した小さなリーダー** (opentype.js を介さない) で、cmap の record の並び・既存の Format 4/12 が 1 バイトも変わらないこと・ディレクトリの境界/重なり/4 バイト整列・cmap 以外のテーブルが同一・各 checkSum と全体の和 = 0xB1B0AFBA。③ opentype.js で読み戻し (`varSelectorList[選択子].nonDefaultUVS.uvsMappings[基底].glyphID`、`stringToGlyphs`)。④ **実物の OTS で受理**、fontTools の `checkChecksums=2` で合格 (合字 4 スクリプト + 異体字 5 組 + 非 BMP + ヒンティング + 日本語名 + フォント設定を併用した .otf)。⑤ **変異テスト**: `head.checkSumAdjustment` を書かない / 既存 record の offset を +8 しない、のどちらでもテストが落ちる。
+    - **opentype.js の注意**: 読み戻しの構造は `font.tables.cmap.varSelectorList[選択子コードポイント].nonDefaultUVS.uvsMappings[基底コードポイント] = { unicodeValue, glyphID }`。シェーパー (`stringToGlyphs`) は異体字シーケンスを適用する (liga はかな等に適用しないのと対照的)。
 - (余力) Undo/Redo 履歴の IndexedDB 永続化 (`history:<projectId>` 案)。
 
 ### UI 修正の設計メモ (実機確認の反映)

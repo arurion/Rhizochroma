@@ -11,11 +11,14 @@ import {
   ligatureGlyphName,
   parseGlyphKey,
   parseLigaKey,
+  parseVariationKey,
+  variationGlyphName,
   type Canvas,
   type LigatureRule,
   type Project,
 } from '@rhizochroma/format';
 import * as otNamespace from 'opentype.js';
+import { appendCmapFormat14, type UvsMapping } from './cmapFormat14';
 import { resolveProjectFont } from './projectFont';
 import { hintCommands, type HintCommand, type HintOptions } from './hinting';
 import { strokeOutline } from './svg';
@@ -176,7 +179,7 @@ export interface BuiltLigature {
 
 /** 書き出しで気づいた問題 (規則を書き出せなかった理由など)。UI でそのまま表示できる文言を持つ。 */
 export interface BuildWarning {
-  code: 'ligature-component-missing' | 'ligature-target-missing';
+  code: 'ligature-component-missing' | 'ligature-target-missing' | 'variation-base-missing';
   sequence: number[];
   message: string;
 }
@@ -191,6 +194,13 @@ export interface BuiltFont {
   ligatures: BuiltLigature[];
   /** 書き出せなかった合字の規則など */
   warnings: BuildWarning[];
+  /** 書き出した異体字 (基底 + 選択子 → グリフ番号。cmap Format 14 に入る) */
+  variations: UvsMapping[];
+  /**
+   * .otf のバイト列。**書き出しはこちらを使う**: `font.toArrayBuffer()` は opentype.js の出力そのままで、
+   * 異体字 (cmap Format 14) は含まない。異体字が無ければ同じ内容。
+   */
+  toArrayBuffer(): ArrayBuffer;
 }
 
 /**
@@ -226,8 +236,17 @@ export function buildFont(project: Project, opts: FontBuildOptions = {}): BuiltF
 
   const entries: { cp: number; canvas: Canvas }[] = [];
   const ligaEntries: { key: string; seq: number[]; canvas: Canvas }[] = [];
+  const vsEntries: { key: string; base: number; selector: number; canvas: Canvas }[] = [];
   for (const [key, canvas] of Object.entries(project.canvases)) {
     if (key === NOTDEF_KEY) continue;
+    const vs = parseVariationKey(key);
+    if (vs) {
+      // 異体字の専用グリフ (unicode を持たない。cmap の通常のサブテーブルには入れず、Format 14 に (基底, 選択子) として入れる)
+      if (canvas.deletedAt !== null) skipped.push({ key, reason: 'trashed' });
+      else if (!opts.includeEmpty && !hasVisibleStrokes(canvas)) skipped.push({ key, reason: 'no-strokes' });
+      else vsEntries.push({ key, base: vs.base, selector: vs.selector, canvas });
+      continue;
+    }
     const seq = parseLigaKey(key);
     if (seq) {
       // 合字の専用グリフ (unicode を持たない。cmap には入れず、GSUB の置換先になる)
@@ -279,6 +298,22 @@ export function buildFont(project: Project, opts: FontBuildOptions = {}): BuiltF
     used.add(name);
     indexByKey.set(key, glyphs.length);
     glyphs.push(new ot.Glyph({ name, advanceWidth: Math.round(canvas.advanceWidth * scale), path: canvasToFontPath(canvas, m, hint) }));
+  }
+
+  vsEntries.sort((a, b) => a.base - b.base || a.selector - b.selector);
+  const variations: UvsMapping[] = [];
+  const vsWarnings: BuildWarning[] = [];
+  for (const { key, base, selector, canvas } of vsEntries) {
+    let name = canvas.glyphName;
+    if (!VALID_GLYPH_NAME.test(name) || used.has(name)) name = variationGlyphName(base, selector);
+    used.add(name);
+    indexByKey.set(key, glyphs.length);
+    variations.push({ base, selector, glyph: glyphs.length });
+    glyphs.push(new ot.Glyph({ name, advanceWidth: Math.round(canvas.advanceWidth * scale), path: canvasToFontPath(canvas, m, hint) }));
+    // 基底の文字がフォントに無いと、ブラウザは (基底の文字ごと) 別のフォントへ切り替えるので、異体字は使われない
+    if (!codePoints.includes(base)) {
+      vsWarnings.push({ code: 'variation-base-missing', sequence: [base, selector], message: `異体字「${String.fromCodePoint(base)}」(VS${selector >= 0xe0100 ? selector - 0xe0100 + 17 : selector - 0xfe00 + 1}) の基底の文字「${String.fromCodePoint(base)}」のグリフがありません (未作成、または何も描かれていません)。基底の文字も描かないと、異体字は使われません` });
+    }
   }
 
   // 名前とメタデータ: プロジェクトのフォント設定 (metadata.font) から決める。英語名と PostScript 名は ASCII に整える
@@ -337,12 +372,14 @@ export function buildFont(project: Project, opts: FontBuildOptions = {}): BuiltF
     ligatures.push({ sequence: [...r.sequence], target: r.target, componentGlyphs: comps as number[], glyph: by });
   }
   for (const l of ligatures) for (const script of opts.ligatureScripts ?? DEFAULT_LIGATURE_SCRIPTS) font.substitution.add('liga', { sub: l.componentGlyphs, by: l.glyph }, script);
-  return { font, codePoints, skipped, ligatures, warnings };
+  warnings.push(...vsWarnings);
+  const toArrayBuffer = (): ArrayBuffer => appendCmapFormat14(font.toArrayBuffer(), variations);
+  return { font, codePoints, skipped, ligatures, warnings, variations, toArrayBuffer };
 }
 
 /** .otf (OpenType) のバイト列。 */
 export function buildFontBuffer(project: Project, opts: FontBuildOptions = {}): ArrayBuffer {
-  return buildFont(project, opts).font.toArrayBuffer();
+  return buildFont(project, opts).toArrayBuffer();
 }
 
 /** 書き出したバイト列を opentype.js で読み戻す (検証・プレビュー用)。 */
