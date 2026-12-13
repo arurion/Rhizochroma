@@ -66,3 +66,18 @@ describe('styles.css: 行の左余白をそろえる', () => {
     expect(rule('.pane-left')).toMatch(/padding-left:\s*env\(safe-area-inset-left\)/);
   });
 });
+
+describe('styles.css: 補助文 (.hint) の左端をそろえる', () => {
+  it('.hint は左右に --row-pad-x の余白と補助文の色を持つ (他の入力欄・.summary と左端がそろう)', () => {
+    const body = rule('.hint');
+    expect(body).toMatch(/margin:\s*6px\s+var\(--row-pad-x\)\s+0/);
+    expect(body).toMatch(/color:\s*var\(--text-sub\)/);
+    expect(rule('.summary')).toMatch(/margin:\s*4px\s+var\(--row-pad-x\)/); // そろえる相手
+    expect(rule('.field')).toMatch(/margin:\s*8px\s+var\(--row-pad-x\)/);
+  });
+
+  it('すでに左右の余白を持つ入れ物 (.pane-tools) の中の .hint は、余白を付けない (二重にしない)', () => {
+    expect(rule('.pane-tools')).toMatch(/padding:\s*0\s+var\(--row-pad-x\)/);
+    expect(rule('.pane-tools .hint')).toMatch(/margin-inline:\s*0/);
+  });
+});

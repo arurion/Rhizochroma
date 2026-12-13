@@ -178,6 +178,11 @@
 - **既知の制約・割り切り**: ① 文字 (グリフ) の削除はゴミ箱 (PR B) で実装済み。並べ替えは未実装 (SPEC に要件なし)。② ストロークのドラッグ並べ替えは無く、上下ボタンで 1 つずつ動かす。③ 描画中のプレビューは毎フレーム全点から再構築する (数百点までは軽い。長大なストロークでは重くなりうる)。④ `getCoalescedEvents` が無いブラウザでは通常のイベントのみ。⑤ 印刷用 CSS は未対応。
 - **テスト方針**: DOM を使う部分は happy-dom。happy-dom はレイアウトしないので、紙とステージの矩形をテスト内で固定している。`WheelEvent` が `ctrlKey` を無視する、`window.confirm` が無い、既定ビューポートが幅 1024px (= コンパクト判定) などの環境差はテスト側で吸収している。
 
+### 補助文 (`.hint`) の左端のずれの修正 (実機で発見)
+- **現象**: 詳細設定「フォントの設定」の 3 行 (書き出される名前 / PostScript 名 / ファイル名) が、他の入力欄より左に張り付いていた。同じ崩れが、左ペインの「合字」「異体字」の入力エラー表示にもあった。
+- **原因**: `.hint` の余白が `margin: 6px 0 0` (左右 0) で、`.group` や `.liga-body` (どちらも左右のパディングを持たない) の直下に置かれていた。
+- **修正**: `.hint` に左右 `var(--row-pad-x)` の余白と `color: var(--text-sub)` を付けた (`.summary` / `.field` と左端がそろう)。すでに左右の余白を持つ `.pane-tools` の中では `margin-inline: 0` で打ち消す (二重にしない。現状 `.pane-tools` 内に `.hint` は無いが、将来の置き場所の保険)。**新しい補助文は、左右の余白を持たない入れ物 (`.group` / `.liga-body`) の直下に置くか、`.pane-tools` に置く**。契約テスト (`styles.test.ts`) と、`.hint` の置き場所の構造テスト (`app.test.ts`) あり。
+
 ### プロジェクト・フォント設定 (フォーマット 1.3.0)
 - **データ**: `Project.metadata.font?: FontSettings` (`format/src/fontSettings.ts`)。**作業用のプロジェクト名 (`metadata.title`、プロジェクト一覧の正) とは別**に、書き出す .otf の `familyName` / `postScriptName` / `styleName` (既定 Regular) / `weightClass` (1〜1000、既定 **400**。`opentype.js` の既定 500 は使わない) / `version` (既定 `Version 0.1`) / `vendorId` (印字可能な ASCII 1〜4 文字、書き出しで空白詰め) / `designer` / `copyright` / `license` / `licenseUrl` / `fileName` を持つ。すべて任意。未設定の項目は書き出し側が既定を使う (ファミリー名 = プロジェクト名、PostScript 名 = `ファミリー名-スタイル` から自動、ファイル名 = PostScript 名)。フォーマット **1.3.0** (1.0〜1.2 は版が繰り上がるだけ)。
 - **検証・保存**: `sanitizeFontSettings` が文字列を trim し、空・未知のキーを捨て、不正な値 (5 文字以上/非 ASCII のベンダー ID、小数・範囲外のウェイト、文字列でない値、2000 文字超) を警告つきで捨てる (読み込み自体は成功)。`ProjectStore.setFontSettings(patch)`: 空文字/undefined = 設定から外す、**不正な値を渡した項目は変更を無視して以前の値を保つ** (実装初期は、不正値で以前の有効な値まで消えていた。UI テストで発見して修正。回帰テストあり)。履歴 (Undo) には載せない。

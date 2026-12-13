@@ -219,7 +219,10 @@ select.text-input { appearance: auto; }
 .group-head { display: flex; align-items: center; justify-content: space-between; padding-right: 4px; }
 .summary { margin: 4px var(--row-pad-x); color: var(--text-sub); font-size: 13px; }
 .msg { min-height: 1.5em; margin: 4px var(--row-pad-x); color: var(--danger); font-size: 13px; }
-.hint { min-height: 1.5em; margin: 6px 0 0; font-size: 12px; }
+/* 補助文・入力エラー: 行・見出し・入力欄と左端をそろえる (フォントの設定の「書き出される名前」、合字/異体字の入力エラーなど)。
+   すでに左右の余白を持つ入れ物 (.pane-tools) の中では、二重にならないよう余白を付けない */
+.hint { min-height: 1.5em; margin: 6px var(--row-pad-x) 0; font-size: 12px; color: var(--text-sub); }
+.pane-tools .hint { margin-inline: 0; }
 
 /* ---- ボタン ---- */
 .icon-btn {

@@ -857,6 +857,24 @@ describe('Studio (スモーク: 実際にマウントして操作する)', () =>
     expect(ctrl.trashedGlyphs().map((g) => g.key)).toContain('vs:U+8FBB+U+E0101');
   });
 
+  it('補助文 (.hint) の置き場所: 左右の余白を持たない入れ物の直下か、余白を打ち消す .pane-tools の中だけ (二重の余白・左張り付きを防ぐ)', () => {
+    Array.from(root.querySelectorAll<HTMLButtonElement>('button.btn')).find((b) => b.textContent?.includes('詳細設定'))!.click();
+    const hints = Array.from(document.querySelectorAll<HTMLElement>('.hint'));
+    expect(hints.length).toBeGreaterThanOrEqual(5); // フォントの設定の 3 行 + 合字・異体字の入力エラー
+    for (const h of hints) {
+      const parent = h.parentElement!;
+      const ok = parent.matches('.group, .liga-body, .pane-tools');
+      expect(ok, `.hint の親が想定外: ${parent.className}`).toBe(true);
+      // .group / .liga-body 自体は左右のパディングを持たない (余白は .hint 側が持つ)。.pane-tools は持つので CSS で打ち消す
+      if (parent.matches('.pane-tools')) expect(parent.className).toContain('pane-tools');
+    }
+    const settings = q('.modal');
+    for (const key of ['書き出される名前', 'PostScript 名', 'ファイル名']) {
+      const el = Array.from(settings.querySelectorAll<HTMLElement>('.group > .hint')).find((e) => e.textContent?.includes(key));
+      expect(el, key).toBeDefined(); // フォントの設定の 3 行は .group の直下
+    }
+  });
+
   it('文字をゴミ箱へ → 左のゴミ箱に出て、復元で戻る。完全削除は確認を出し、キャンセルなら消えない', () => {
     ctrl.addGlyphs('あい');
     expect(root.querySelectorAll('.glyph-row')).toHaveLength(3);
