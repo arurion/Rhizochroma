@@ -33,7 +33,7 @@ export function parseGlyphKey(key: string): number | null {
 }
 
 export function isValidCanvasKey(key: string): boolean {
-  return key === NOTDEF_KEY || parseGlyphKey(key) !== null || parseLigaKey(key) !== null;
+  return key === NOTDEF_KEY || parseGlyphKey(key) !== null || parseLigaKey(key) !== null || parseVariationKey(key) !== null;
 }
 
 // ---- リガチャー (OpenType `liga` / GSUB LookupType 4) の専用グリフのキー ----
@@ -70,6 +70,73 @@ export function parseLigaKey(key: string): number[] | null {
 }
 
 export const isLigaKey = (key: string): boolean => parseLigaKey(key) !== null;
+
+// ---- 異体字 (Unicode 異体字シーケンス: SVS / IVS) の専用グリフのキー ----
+
+export const VS_PREFIX = 'vs:';
+/** 標準化された異体字シーケンスの選択子 VS1〜VS16 (SVS) */
+export const SVS_SELECTOR_MIN = 0xfe00;
+export const SVS_SELECTOR_MAX = 0xfe0f;
+/** 表意文字の異体字シーケンスの選択子 VS17〜VS256 (IVS) */
+export const IVS_SELECTOR_MIN = 0xe0100;
+export const IVS_SELECTOR_MAX = 0xe01ef;
+
+/** 異体字選択子か: 'svs' (U+FE00..U+FE0F) / 'ivs' (U+E0100..U+E01EF) / null */
+export function variationSelectorKind(cp: number): 'svs' | 'ivs' | null {
+  if (!Number.isInteger(cp)) return null;
+  if (cp >= SVS_SELECTOR_MIN && cp <= SVS_SELECTOR_MAX) return 'svs';
+  if (cp >= IVS_SELECTOR_MIN && cp <= IVS_SELECTOR_MAX) return 'ivs';
+  return null;
+}
+
+/** 選択子の番号 (VS1〜VS256)。選択子でなければ null */
+export function variationSelectorNumber(cp: number): number | null {
+  const kind = variationSelectorKind(cp);
+  return kind === 'svs' ? cp - SVS_SELECTOR_MIN + 1 : kind === 'ivs' ? cp - IVS_SELECTOR_MIN + 17 : null;
+}
+
+/** 番号 (1〜256) から選択子のコードポイント。範囲外は null */
+export function variationSelectorFromNumber(n: number): number | null {
+  if (!Number.isInteger(n) || n < 1 || n > 256) return null;
+  return n <= 16 ? SVS_SELECTOR_MIN + n - 1 : IVS_SELECTOR_MIN + n - 17;
+}
+
+/** 異体字シーケンスとして有効な組か: 基底は Unicode スカラ値で、選択子自身ではない。選択子は SVS / IVS の範囲。 */
+export function isVariationSequence(base: unknown, selector: unknown): base is number {
+  return typeof base === 'number' && typeof selector === 'number' && isUnicodeScalar(base) && variationSelectorKind(base) === null && variationSelectorKind(selector) !== null;
+}
+
+/** 異体字の専用グリフのキー: `vs:U+8FBB+U+E0101` (基底 + 選択子の正規キーを `+` でつなぐ)。 */
+export function variationKey(base: number, selector: number): string {
+  if (!isVariationSequence(base, selector)) throw new RangeError(`Not a valid variation sequence: ${JSON.stringify([base, selector])}`);
+  return `${VS_PREFIX}${glyphKey(base)}+${glyphKey(selector)}`;
+}
+
+/** 正規の異体字キーだけを受理し、基底と選択子を返す。それ以外 (小文字・個数違い・選択子でないもの) は null。 */
+export function parseVariationKey(key: string): { base: number; selector: number } | null {
+  if (!key.startsWith(VS_PREFIX)) return null;
+  const parts = key.slice(VS_PREFIX.length).split('+');
+  // `U+8FBB+U+E0101` は '+' で割ると ['U', '8FBB', 'U', 'E0101']
+  if (parts.length !== 4 || parts[0] !== 'U' || parts[2] !== 'U') return null;
+  const base = parseGlyphKey(`U+${parts[1]}`);
+  const selector = parseGlyphKey(`U+${parts[3]}`);
+  if (base === null || selector === null || !isVariationSequence(base, selector)) return null;
+  return variationKey(base, selector) === key ? { base, selector } : null;
+}
+
+export const isVariationKey = (key: string): boolean => parseVariationKey(key) !== null;
+
+/** 異体字グリフ名: 基底と選択子のグリフ名を `_` でつなぐ (例: uni8FBB_uE0101)。 */
+export function variationGlyphName(base: number, selector: number): string {
+  if (!isVariationSequence(base, selector)) throw new RangeError(`Not a valid variation sequence: ${JSON.stringify([base, selector])}`);
+  return `${glyphNameFor(base)}_${glyphNameFor(selector)}`;
+}
+
+/** 異体字の表示ラベル: 基底文字 + 選択子の番号 (例: 辻 VS17)。 */
+export function variationLabel(base: number, selector: number): string {
+  if (!isVariationSequence(base, selector)) throw new RangeError(`Not a valid variation sequence: ${JSON.stringify([base, selector])}`);
+  return `${String.fromCodePoint(base)} VS${variationSelectorNumber(selector)}`;
+}
 
 /** 合字グリフ名: 構成文字のグリフ名を `_` でつなぐ (AGL の慣習。例: uni0066_uni0069)。 */
 export function ligatureGlyphName(seq: readonly number[]): string {
