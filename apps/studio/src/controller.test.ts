@@ -906,13 +906,15 @@ describe('StudioController: 合字 (UI の土台)', () => {
     expect(c.glyphEntries().some((g) => g.key === 'liga:U+3088+U+308A')).toBe(false);
   });
 
-  it('addLigature: 不正な入力 (1 文字・9 文字・置換先が 2 文字)', () => {
+  it('addLigature: 不正な入力 (1 文字・25 文字・置換先が 2 文字)', () => {
     const { c } = make();
     expect(c.addLigature('あ')).toEqual({ ok: false, reason: 'invalid' });
-    expect(c.addLigature('あいうえおかきくけ')).toEqual({ ok: false, reason: 'invalid' });
+    expect(c.addLigature('あ'.repeat(25))).toEqual({ ok: false, reason: 'invalid' });
     expect(c.addLigature('')).toEqual({ ok: false, reason: 'invalid' });
     expect(c.addLigature('より', 'ゟゟ')).toEqual({ ok: false, reason: 'bad-target' });
     expect(c.ligatureEntries()).toEqual([]);
+    expect(c.addLigature('あいうえおかきくけこさしすせそ').ok).toBe(true); // 14 文字も可 (上限は 24)
+    expect(c.ligatureEntries()).toHaveLength(1);
   });
 
   it('removeLigature: 専用グリフはゴミ箱へ (描いた内容は残る)、既存の文字への置換は規則だけ外す', () => {
@@ -1203,5 +1205,66 @@ describe('StudioController: GlyphEntry の mark / main (.glyph-char は 1 文字
     const t = Object.fromEntries(c.trashedGlyphs().map((g) => [g.key, g]));
     expect([t['vs:U+8FBB+U+FE00']!.mark, t['vs:U+8FBB+U+FE00']!.main]).toEqual(['辻', '異体字 · VS1']);
     expect(t['liga:U+3088+U+308A']!.mark).toBeNull();
+  });
+});
+
+describe('StudioController: ゼロ幅の文字 (ZWJ) を含む合字', () => {
+  const draw = (c: StudioController, ch: string) => {
+    c.addGlyphs(ch);
+    c.commitStroke(raw(), 360);
+  };
+
+  it('ZWJ を含む合字を追加でき (24 文字まで)、コードポイント表記でも入力できる', () => {
+    const { c } = make();
+    expect(c.addLigature('U+1F468 U+200D U+1F469')).toMatchObject({ ok: true, key: 'liga:U+1F468+U+200D+U+1F469' });
+    expect(c.addLigature(`${'あ'.repeat(24)}`).ok).toBe(true);
+    expect(c.addLigature(`${'い'.repeat(25)}`)).toEqual({ ok: false, reason: 'invalid' });
+  });
+
+  it('下絵ガイド: ゼロ幅の文字はスロットを取らない (幅のある文字だけが等分に並ぶ)', () => {
+    const { c } = make();
+    draw(c, '👨');
+    draw(c, '👩');
+    c.addLigature('U+1F468 U+200D U+1F469');
+    const u = c.underlay()!;
+    expect(u.map((s) => [s.slot, s.count, s.label, s.strokes.length])).toEqual([[0, 2, '👨', 1], [1, 2, '👩', 1]]); // ZWJ の分のスロットが無い
+    c.addLigature('U+200D U+200C'); // 全部ゼロ幅
+    expect(c.underlay()).toEqual([]);
+  });
+
+  it('「構成文字の合計に合わせる」: ゼロ幅の文字は 0', () => {
+    const { c } = make();
+    c.addGlyphs('👨');
+    c.setAdvanceWidth(800);
+    c.addGlyphs('👩');
+    c.setAdvanceWidth(700);
+    c.addGlyphs('\u200D'); // 単体で追加すると送り幅は 0
+    expect(c.advanceWidth).toBe(0);
+    c.addLigature('U+1F468 U+200D U+1F469');
+    expect(c.suggestedAdvance()).toBe(1500); // 800 + 0 + 700
+    c.setAdvanceWidth(1500);
+    c.selectGlyph('U+200D');
+    c.setAdvanceWidth(300); // ZWJ に値を入れても、合字の目安は変わらない (ゼロ幅として扱う)
+    c.selectGlyph('liga:U+1F468+U+200D+U+1F469');
+    expect(c.suggestedAdvance()).toBe(1500);
+  });
+
+  it('一覧の mark / main: ゼロ幅の文字は ◌ と「(ゼロ幅)」', () => {
+    const { c } = make();
+    c.addGlyphs('\u200D');
+    const e = c.glyphEntries().find((g) => g.key === 'U+200D')!;
+    expect([e.mark, e.main, e.label]).toEqual(['◌', 'U+200D · ZWJ (ゼロ幅)', 'ZWJ']);
+  });
+
+  it('書き出し・試し打ち: ZWJ が 0 画のままでも合字が書き出され、試し打ちで合字として解析される', () => {
+    const { c } = make();
+    draw(c, '👨');
+    draw(c, '👩');
+    c.addLigature('U+1F468 U+200D U+1F469');
+    c.commitStroke(raw(), 360);
+    const out = c.exportOtf();
+    expect(out.warnings).toEqual([]);
+    expect(out.ligatureCount).toBe(1);
+    expect(c.trialText('U+1F468 U+200D U+1F469').items.map((x) => x.kind)).toEqual(['ligature']);
   });
 });

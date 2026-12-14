@@ -3,7 +3,7 @@ import { activeStrokes, createProject } from './schema';
 import { parseProject, serializeProject } from './serializer';
 import { MAX_ADVANCE_WIDTH, ProjectStore } from './store';
 import { rng, strokeInput } from './testUtil';
-import { ligaKey } from './unicode';
+import { ligaKey, ligatureGlyphName } from './unicode';
 
 const YORI = [0x3088, 0x308a];
 const newStore = () => {
@@ -53,14 +53,29 @@ describe('ProjectStore: 合字', () => {
     expect(s.getCanvas('liga:U+3088+U+308A')!.deletedAt).toBeNull(); // 戻った
   });
 
-  it('不正な入力は拒否: 1 文字・9 文字・サロゲート・置換先が不正', () => {
+  it('不正な入力は拒否: 1 文字・25 文字・サロゲート・置換先が不正', () => {
     const s = newStore();
     expect(s.addLigature([0x66])).toEqual({ ok: false, reason: 'invalid' });
-    expect(s.addLigature(new Array(9).fill(0x66))).toEqual({ ok: false, reason: 'invalid' });
+    expect(s.addLigature(new Array(25).fill(0x66))).toEqual({ ok: false, reason: 'invalid' });
     expect(s.addLigature([0x66, 0xd800])).toEqual({ ok: false, reason: 'invalid' });
     expect(s.addLigature(YORI, 0xd800)).toEqual({ ok: false, reason: 'invalid' });
     expect(s.ligatures).toEqual([]);
     expect(s.project.ligatures).toBeUndefined();
+  });
+
+  it('構成文字は 24 個まで (ZWJ で連結した長い絵文字列も可)。長い合字のグリフ名は 63 文字以内の短い名前になる', () => {
+    const s = newStore();
+    const long = Array.from({ length: 24 }, (_, i) => 0x4e00 + i);
+    const r = s.addLigature(long);
+    expect(r.ok).toBe(true);
+    const c = s.getCanvas(ligaKey(long))!;
+    expect(c.glyphName).toMatch(/^liga_[0-9A-F]{8}$/);
+    expect(ligatureGlyphName(long)).toBe(c.glyphName); // 同じ入力なら同じ名前
+    expect(ligatureGlyphName(long.map((x) => x + 1))).not.toBe(c.glyphName);
+    expect(ligatureGlyphName([0x3088, 0x308a])).toBe('uni3088_uni308A'); // 短いものは従来どおり
+    const family = [0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467, 0x200d, 0x1f466]; // 👨‍👩‍👧‍👦 (7 個)
+    expect(s.addLigature(family).ok).toBe(true);
+    expect(ligatureGlyphName(family).length).toBeLessThanOrEqual(63);
   });
 
   it('removeLigature (専用グリフ): 規則を外し、グリフはゴミ箱へ (ストロークは残る)。復元すると規則も戻る', () => {

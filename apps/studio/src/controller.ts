@@ -40,6 +40,8 @@ import {
   mergeImportedPresets,
   overwritePreset,
   isLigaKey,
+  isZeroWidthChar,
+  MAX_LIGATURE_LENGTH,
   isVariationKey,
   parseVariationKey,
   variationSelectorFromNumber,
@@ -270,9 +272,11 @@ export class StudioController {
   #entry(key: string, c: Canvas): GlyphEntry {
     const kind = key === NOTDEF_KEY ? 'notdef' : isLigaKey(key) ? 'liga' : isVariationKey(key) ? 'variation' : 'char';
     const vs = parseVariationKey(key);
-    const mark = kind === 'notdef' ? '∅' : kind === 'liga' ? null : vs ? String.fromCodePoint(vs.base) : (Array.from(c.label)[0] ?? null);
+    const zw = c.unicode !== null && isZeroWidthChar(c.unicode);
+    // ゼロ幅の文字は見えないので、点線の円 ◌ を目印にする (label は ZWJ のような名前)
+    const mark = kind === 'notdef' ? '∅' : kind === 'liga' ? null : vs ? String.fromCodePoint(vs.base) : zw ? '◌' : (Array.from(c.label)[0] ?? null);
     const main =
-      kind === 'notdef' ? '.notdef (未定義)' : kind === 'liga' ? `合字 · ${c.label}` : vs ? `異体字 · VS${variationSelectorNumber(vs.selector)}` : key;
+      kind === 'notdef' ? '.notdef (未定義)' : kind === 'liga' ? `合字 · ${c.label}` : vs ? `異体字 · VS${variationSelectorNumber(vs.selector)}` : zw ? `${key} · ${c.label} (ゼロ幅)` : key;
     return { key, codePoint: c.unicode, kind, label: c.label, mark, main, strokeCount: activeStrokes(c).length, variantCount: liveVariants(c).length };
   }
   /** ゴミ箱に入っていない文字 */
@@ -349,12 +353,12 @@ export class StudioController {
     });
   }
   /**
-   * 合字を追加する。`text` は構成する文字 (2〜8 文字)、`targetText` は置換先の既存の文字 (1 文字。省略すると専用グリフ)。
+   * 合字を追加する。`text` は構成する文字 (2〜24 文字。ZWJ などのゼロ幅文字も可)、`targetText` は置換先の既存の文字 (1 文字。省略すると専用グリフ)。
    * 成功 (と、同じ構成文字が既にある場合) は、そのグリフを開く。
    */
   addLigature(text: string, targetText = ''): { ok: true; key: string; created: boolean } | { ok: false; reason: 'invalid' | 'bad-target' | 'exists'; key?: string } {
     const seq = parseGlyphInput(text.trim());
-    if (seq.invalid.length > 0 || seq.scalars.length < 2 || seq.scalars.length > 8) return { ok: false, reason: 'invalid' };
+    if (seq.invalid.length > 0 || seq.scalars.length < 2 || seq.scalars.length > MAX_LIGATURE_LENGTH) return { ok: false, reason: 'invalid' };
     let targetCp: number | undefined;
     if (targetText.trim() !== '') {
       const t = parseGlyphInput(targetText.trim());
@@ -380,9 +384,11 @@ export class StudioController {
     const rule = vs ? { sequence: [vs.base] } : parseLigaKey(key) ? { sequence: parseLigaKey(key)! } : this.#store.ligatures.find((r) => r.target === key);
     if (!rule) return null;
     const canvases = this.#store.project.canvases;
-    return rule.sequence.map((cp, slot) => {
+    // ZWJ などのゼロ幅文字は幅 0 なので、スロットを取らない (並べるのは、幅のある構成文字だけ)
+    const visible = rule.sequence.filter((cp) => !isZeroWidthChar(cp));
+    return visible.map((cp, slot) => {
       const c = canvases[glyphKey(cp)];
-      return { slot, count: rule.sequence.length, label: String.fromCodePoint(cp), strokes: c && c.deletedAt === null ? activeStrokes(c).filter((s) => s.visible) : [] };
+      return { slot, count: visible.length, label: String.fromCodePoint(cp), strokes: c && c.deletedAt === null ? activeStrokes(c).filter((s) => s.visible) : [] };
     });
   }
 
@@ -472,7 +478,8 @@ export class StudioController {
     const seq = own ?? this.#store.ligatures.find((r) => r.target === key)?.sequence;
     if (!seq) return null;
     const canvases = this.#store.project.canvases;
-    return seq.reduce((sum, cp) => sum + (canvases[glyphKey(cp)]?.advanceWidth ?? 1000), 0);
+    // ゼロ幅の文字 (ZWJ など) は 0。それ以外は、その文字の送り幅 (未作成なら 1 em)
+    return seq.reduce((sum, cp) => sum + (isZeroWidthChar(cp) ? 0 : (canvases[glyphKey(cp)]?.advanceWidth ?? 1000)), 0);
   }
 
   trashGlyph(key: string): boolean {

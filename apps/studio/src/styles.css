@@ -196,7 +196,7 @@ button, input { font: inherit; color: inherit; }
 .field-label { font-size: 13px; color: var(--text-sub); }
 select.text-input { appearance: auto; }
 .trial { display: grid; gap: 8px; margin: 8px var(--row-pad-x); }
-.trial-view { min-height: 64px; padding: 8px 4px; font-size: 40px; line-height: 1.4; overflow-wrap: anywhere; font-feature-settings: 'liga' 1; font-variant-ligatures: common-ligatures; }
+.trial-view { min-height: 64px; padding: 8px 4px; font-size: 40px; line-height: 1.4; overflow-wrap: anywhere; font-feature-settings: 'liga' 1; font-variant-ligatures: common-ligatures; /* 絵文字は、システムの絵文字フォントでなく、自作のアウトラインを優先して表示する */ font-variant-emoji: text; }
 .liga { margin-top: 12px; padding-top: 4px; }
 .liga-toggle { color: var(--text-sub); font-size: 13px; }
 .liga-form { display: grid; gap: 8px; margin: 4px var(--row-pad-x) 8px; }

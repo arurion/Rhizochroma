@@ -40,9 +40,10 @@ export function isValidCanvasKey(key: string): boolean {
 
 export const LIGA_PREFIX = 'liga:';
 export const MIN_LIGATURE_LENGTH = 2;
-export const MAX_LIGATURE_LENGTH = 8;
+/** 合字の構成文字の最大数。ZWJ で連結した絵文字列 (家族・職業の絵文字など) が 7〜11 個になるので、余裕をもって 24 */
+export const MAX_LIGATURE_LENGTH = 24;
 
-/** 合字の構成文字列 (コードポイントの並び) として有効か。2〜8 個で、すべて Unicode スカラ値。 */
+/** 合字の構成文字列 (コードポイントの並び) として有効か。2〜24 個で、すべて Unicode スカラ値。 */
 export function isLigatureSequence(seq: unknown): seq is number[] {
   return Array.isArray(seq) && seq.length >= MIN_LIGATURE_LENGTH && seq.length <= MAX_LIGATURE_LENGTH && seq.every(isUnicodeScalar);
 }
@@ -138,10 +139,27 @@ export function variationLabel(base: number, selector: number): string {
   return `${String.fromCodePoint(base)} VS${variationSelectorNumber(selector)}`;
 }
 
-/** 合字グリフ名: 構成文字のグリフ名を `_` でつなぐ (AGL の慣習。例: uni0066_uni0069)。 */
+/** グリフ名の最大長 (CFF / OpenType の実用上の上限。書き出しの VALID_GLYPH_NAME と同じ) */
+export const MAX_GLYPH_NAME_LENGTH = 63;
+
+/** 文字列の FNV-1a (32 ビット) を 8 桁の 16 進にする (長い合字のグリフ名を、同じ入力なら同じ短い名前にするため) */
+function fnv1a(s: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).toUpperCase().padStart(8, '0');
+}
+
+/**
+ * 合字グリフ名: 構成文字のグリフ名を `_` でつなぐ (AGL の慣習。例: uni0066_uni0069)。
+ * 長くて 63 文字を超えるとき (構成文字が多い絵文字列など) は、キーから決まる短い名前 `liga_XXXXXXXX` にする。
+ */
 export function ligatureGlyphName(seq: readonly number[]): string {
   if (!isLigatureSequence(seq)) throw new RangeError(`Not a valid ligature sequence: ${JSON.stringify(seq)}`);
-  return seq.map(glyphNameFor).join('_');
+  const joined = seq.map(glyphNameFor).join('_');
+  return joined.length <= MAX_GLYPH_NAME_LENGTH ? joined : `liga_${fnv1a(ligaKey(seq))}`;
 }
 
 /** 合字の表示ラベル (構成文字そのもの)。 */
@@ -157,10 +175,26 @@ export function glyphNameFor(cp: number): string {
   return isNonBmp(cp) ? `u${hex}` : `uni${hex.padStart(4, '0')}`;
 }
 
-/** キャンバスの表示ラベル (その文字自身)。 */
+// ---- ゼロ幅・不可視の制御文字 (ZWJ など) ----
+
+/** 不可視でゼロ幅の文字。単体では何も描かず、送り幅も 0 (合字の構成要素として使う: ZWJ で連結する絵文字列など)。 */
+const ZERO_WIDTH_NAMES = new Map<number, string>([
+  [0x200b, 'ZWSP'], // ゼロ幅スペース
+  [0x200c, 'ZWNJ'], // ゼロ幅非接合子
+  [0x200d, 'ZWJ'], // ゼロ幅接合子
+  [0x2060, 'WJ'], // ワードジョイナー
+  [0xfeff, 'ZWNBSP'], // ゼロ幅ノーブレークスペース (BOM)
+  [0xfe0e, 'VS15'], // テキスト表示の選択子
+  [0xfe0f, 'VS16'], // 絵文字表示の選択子
+]);
+
+/** ゼロ幅・不可視の文字か (既定の送り幅 0、合字の下絵でスロットを取らない、書き出しで自動的に空グリフにする) */
+export const isZeroWidthChar = (cp: number): boolean => ZERO_WIDTH_NAMES.has(cp);
+
+/** キャンバスの表示ラベル (その文字自身)。ゼロ幅の文字は見えないので `ZWJ` のような名前にする。 */
 export function labelFor(cp: number): string {
   if (!isUnicodeScalar(cp)) throw new RangeError(`Not a Unicode scalar value: ${String(cp)}`);
-  return String.fromCodePoint(cp);
+  return ZERO_WIDTH_NAMES.get(cp) ?? String.fromCodePoint(cp);
 }
 
 /**
