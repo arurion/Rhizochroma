@@ -1177,3 +1177,31 @@ describe('StudioController: 異体字の書き出し (cmap Format 14)', () => {
     expect(out.warnings[0]).toContain('基底の文字「辻」');
   });
 });
+
+describe('StudioController: GlyphEntry の mark / main (.glyph-char は 1 文字用)', () => {
+  it('通常の文字・.notdef・異体字・合字・横長な文字・非 BMP', () => {
+    const { c } = make();
+    c.addGlyphs('あ﷽𠮷');
+    c.addVariation('辻', '18');
+    c.addLigature('より');
+    const e = (key: string) => c.glyphEntries().find((g) => g.key === key)!;
+    expect([e('U+3042').mark, e('U+3042').main]).toEqual(['あ', 'U+3042']);
+    expect([e('U+FDFD').mark, e('U+FDFD').main]).toEqual(['﷽', 'U+FDFD']);
+    expect([e('U+20BB7').mark, e('U+20BB7').main]).toEqual(['𠮷', 'U+20BB7']);
+    expect([e('.notdef').mark, e('.notdef').main]).toEqual(['∅', '.notdef (未定義)']);
+    expect([e('vs:U+8FBB+U+E0101').mark, e('vs:U+8FBB+U+E0101').main]).toEqual(['辻', '異体字 · VS18']); // 基底の 1 文字 + 選択子の番号
+    expect([e('liga:U+3088+U+308A').mark, e('liga:U+3088+U+308A').main]).toEqual([null, '合字 · より']); // 複数文字は欄に入れない
+    for (const g of c.glyphEntries()) if (g.mark !== null) expect(Array.from(g.mark), g.key).toHaveLength(1);
+  });
+
+  it('ゴミ箱の一覧 (trashedGlyphs) も同じ', () => {
+    const { c } = make();
+    c.addVariation('辻', '1');
+    c.addLigature('より');
+    c.trashGlyph('vs:U+8FBB+U+FE00');
+    c.removeLigature([0x3088, 0x308a]);
+    const t = Object.fromEntries(c.trashedGlyphs().map((g) => [g.key, g]));
+    expect([t['vs:U+8FBB+U+FE00']!.mark, t['vs:U+8FBB+U+FE00']!.main]).toEqual(['辻', '異体字 · VS1']);
+    expect(t['liga:U+3088+U+308A']!.mark).toBeNull();
+  });
+});

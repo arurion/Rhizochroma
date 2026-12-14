@@ -81,3 +81,21 @@ describe('styles.css: 補助文 (.hint) の左端をそろえる', () => {
     expect(rule('.pane-tools .hint')).toMatch(/margin-inline:\s*0/);
   });
 });
+
+describe('styles.css: .glyph-char (1 文字用の欄) の崩れ止め', () => {
+  it('.glyph-char は幅 32px の 1 文字用で、極端に横長な文字 (﷽) がはみ出して隣に被らないよう切る', () => {
+    const body = rule('.glyph-char');
+    expect(body).toMatch(/width:\s*32px/);
+    expect(body).toMatch(/overflow:\s*hidden/);
+    expect(body).toMatch(/white-space:\s*nowrap/);
+    expect(rule('.row-main')).toMatch(/min-width:\s*0/); // 隣の .row-main は縮んで省略表示になる
+    expect(rule('.row-main')).toMatch(/text-overflow:\s*ellipsis/);
+  });
+
+  it('試し打ちの解析行 (.check-row) では、幅を内容に合わせて伸ばす (長い合字・ZWJ の絵文字列。最小 32px、伸びすぎない)', () => {
+    const body = rule('.check-row .glyph-char');
+    expect(body).toMatch(/width:\s*auto/);
+    expect(body).toMatch(/min-width:\s*32px/);
+    expect(body).toMatch(/max-width:\s*\d+%/);
+  });
+});
