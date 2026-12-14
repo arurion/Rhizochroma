@@ -659,8 +659,8 @@ describe('Studio (スモーク: 実際にマウントして操作する)', () =>
     expect(left.querySelector('.liga-toggle .row-sub')!.textContent).toBe('1');
     // 一覧: 専用グリフは「合字」と表示され (.notdef ではない)、ゴミ箱ボタンもある
     const row = left.querySelector<HTMLElement>('.glyph-row[data-key="liga:U+3088+U+308A"]')!;
-    expect(row.querySelector('.row-main')!.textContent).toBe('合字');
-    expect(row.querySelector('.glyph-char')!.textContent).toBe('より');
+    expect(row.querySelector('.row-main')!.textContent).toBe('合字 · より'); // 複数文字は .glyph-char (1 文字用) に入れず、主表示へ
+    expect(row.querySelector('.glyph-char')).toBeNull();
     expect(row.querySelector('.icon-btn')).not.toBeNull();
     expect(document.querySelector('header, .app-header, h1, .title')?.textContent ?? document.body.textContent).toContain('合字');
     // 下絵ガイド: 「よ」(描画あり) がスロット 0 に、「り」(未作成) は空
@@ -826,7 +826,8 @@ describe('Studio (スモーク: 実際にマウントして操作する)', () =>
     expect(row.querySelector('.row-sub')!.textContent).toContain('U+E0101');
     // 文字一覧では「異体字」と表示され (.notdef ではない)、ゴミ箱ボタンがある
     const glyphRow = left.querySelector<HTMLElement>('.glyph-row[data-key="vs:U+8FBB+U+E0101"]')!;
-    expect(glyphRow.querySelector('.row-main')!.textContent).toBe('異体字');
+    expect(glyphRow.querySelector('.row-main')!.textContent).toBe('異体字 · VS18');
+    expect(glyphRow.querySelector('.glyph-char')!.textContent).toBe('辻'); // 1 文字用の欄には基底の 1 文字だけ
     expect(glyphRow.querySelector('.icon-btn')).not.toBeNull();
     expect(document.body.textContent).toContain('辻 VS18  異体字');
     // 送り幅の既定は基底文字の送り幅
@@ -873,6 +874,56 @@ describe('Studio (スモーク: 実際にマウントして操作する)', () =>
       const el = Array.from(settings.querySelectorAll<HTMLElement>('.group > .hint')).find((e) => e.textContent?.includes(key));
       expect(el, key).toBeDefined(); // フォントの設定の 3 行は .group の直下
     }
+  });
+
+  it('文字一覧・ゴミ箱の .glyph-char (1 文字用) には、常に 1 文字だけが入る (異体字の "VS18" や合字の複数文字・極端に横長な ﷽ でも崩れない)', () => {
+    const left = q<HTMLElement>('.pane-left');
+    ctrl.addGlyphs('辻あ﷽𠮷');
+    ctrl.addVariation('辻', '18');
+    ctrl.addLigature('より');
+    ctrl.addLigature('かき', 'ゟ');
+    const single = (el: Element): boolean => Array.from(el.textContent ?? '').length === 1;
+    const check = (scope: string): void => {
+      for (const c of Array.from(left.querySelectorAll(`${scope} .glyph-char`))) expect(single(c), `${scope}: ${JSON.stringify(c.textContent)}`).toBe(true);
+    };
+    // 一覧
+    check('.glyph-row');
+    const row = (key: string) => left.querySelector<HTMLElement>(`.glyph-row[data-key="${key}"]`)!;
+    expect(row('vs:U+8FBB+U+E0101').querySelector('.glyph-char')!.textContent).toBe('辻');
+    expect(row('vs:U+8FBB+U+E0101').querySelector('.row-main')!.textContent).toBe('異体字 · VS18');
+    expect(row('vs:U+8FBB+U+E0101').querySelector('.row-main')!.getAttribute('title')).toBe('辻 VS18'); // 全体の名前は title に
+    expect(row('liga:U+3088+U+308A').querySelector('.glyph-char')).toBeNull();
+    expect(row('liga:U+3088+U+308A').querySelector('.row-main')!.textContent).toBe('合字 · より');
+    expect(row('U+FDFD').querySelector('.glyph-char')!.textContent).toBe('﷽');
+    expect(row('U+20BB7').querySelector('.glyph-char')!.textContent).toBe('𠮷'); // サロゲートペアも 1 文字
+    expect(row('.notdef').querySelector('.glyph-char')!.textContent).toBe('∅');
+    // ゴミ箱に入れた後: 異体字は基底の 1 文字だけ、合字は .glyph-char 無し
+    ctrl.trashGlyph('vs:U+8FBB+U+E0101');
+    ctrl.removeLigature([0x3088, 0x308a]);
+    ctrl.trashGlyph('U+FDFD');
+    const trash = Array.from(left.querySelectorAll<HTMLElement>('.trash-row'));
+    expect(trash).toHaveLength(3);
+    check('.trash-row');
+    const byTitle = (needle: string) => trash.find((t) => t.querySelector('.row-main')!.textContent?.includes(needle))!;
+    expect(byTitle('辻 VS18').querySelector('.glyph-char')!.textContent).toBe('辻');
+    expect(byTitle('辻 VS18').querySelector('.row-main')!.getAttribute('title')).toBe('辻 VS18');
+    expect(byTitle('より').querySelector('.glyph-char')).toBeNull();
+    expect(byTitle('より').querySelector('.row-main')!.textContent).toBe('より');
+  });
+
+  it('試し打ちの解析行: 長い合字・ZWJ の絵文字列は .glyph-char に入る (幅は CSS が内容に合わせて伸ばす)', async () => {
+    const line = Array.from({ length: 8 }, (_, i) => ({ x: 100 + i * 40, y: 300, t: i * 10 }));
+    for (const ch of 'あい') {
+      ctrl.addGlyphs(ch);
+      ctrl.commitStroke(line, 1000);
+    }
+    Array.from(root.querySelectorAll<HTMLButtonElement>('button.btn')).find((b) => b.textContent?.includes('詳細設定'))!.click();
+    const modal = q('.modal');
+    const input = modal.querySelector<HTMLInputElement>('input[aria-label="試し打ちのテキスト"]')!;
+    input.value = 'あい';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 330));
+    expect(Array.from(modal.querySelectorAll('.trial .check-row .glyph-char')).map((e) => e.textContent)).toEqual(['あ', 'い']);
   });
 
   it('文字をゴミ箱へ → 左のゴミ箱に出て、復元で戻る。完全削除は確認を出し、キャンセルなら消えない', () => {

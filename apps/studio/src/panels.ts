@@ -197,8 +197,8 @@ export function createLeftPane(ctrl: StudioController, helpers: PaneHelpers): Pa
         h(
           'button',
           { class: 'row-hit', type: 'button' },
-          h('span', { class: 'glyph-char' }, isNotdef ? '∅' : g.label),
-          h('span', { class: 'row-main' }, isNotdef ? '.notdef (未定義)' : g.kind === 'liga' ? '合字' : g.kind === 'variation' ? '異体字' : g.key),
+          g.mark === null ? null : h('span', { class: 'glyph-char' }, g.mark),
+          h('span', { class: 'row-main', title: g.label }, g.main),
           h('span', { class: 'row-sub' }, `${g.strokeCount > 0 ? `${g.strokeCount} 画` : ''}${g.variantCount > 1 ? ` · ${g.variantCount} 案` : ''}`),
         ),
         // .notdef は削除できない
@@ -222,7 +222,7 @@ export function createLeftPane(ctrl: StudioController, helpers: PaneHelpers): Pa
       'div',
       { class: 'row has-actions trash-row', role: 'listitem' },
       mark === null ? null : h('span', { class: 'glyph-char' }, mark),
-      h('span', { class: 'row-main' }, title),
+      h('span', { class: 'row-main', title }, title),
       h('span', { class: 'row-sub' }, sub),
       iconButton('reset', `${title} を復元`, onRestore),
       iconButton('trash', `${title} を完全に削除…`, onPurge, 'danger-btn'),
@@ -238,7 +238,7 @@ export function createLeftPane(ctrl: StudioController, helpers: PaneHelpers): Pa
         trashRow(
           g.label,
           `${g.key}${g.strokeCount > 0 ? ` · ${g.strokeCount} 画` : ''}`,
-          g.label,
+          g.mark, // 異体字は基底の 1 文字だけ (全体の名前は title / ボタンの名前に出る)。合字は null (複数文字は入らない)
           () => {
             if (ctrl.restoreGlyph(g.key)) helpers.toast(`${g.label} を復元しました`);
           },

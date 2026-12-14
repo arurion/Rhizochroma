@@ -90,6 +90,13 @@ export interface GlyphEntry {
   /** 通常の文字 / 合字の専用グリフ (`liga:…`) / 異体字の専用グリフ (`vs:…`) / `.notdef` */
   kind: 'char' | 'liga' | 'variation' | 'notdef';
   label: string;
+  /**
+   * 行の左に大きく出す 1 文字 (`.glyph-char` は幅 32px の 1 文字用)。通常の文字 = その文字、異体字 = 基底の 1 文字、
+   * `.notdef` = ∅、合字 = null (複数文字は入らないので、`main` 側に出す)
+   */
+  mark: string | null;
+  /** 行の主表示 (`.row-main`): 通常の文字 = キー、合字 = `合字 · より`、異体字 = `異体字 · VS18`、`.notdef` = `.notdef (未定義)` */
+  main: string;
   /** 採用中の案の画数 */
   strokeCount: number;
   variantCount: number;
@@ -262,7 +269,11 @@ export class StudioController {
 
   #entry(key: string, c: Canvas): GlyphEntry {
     const kind = key === NOTDEF_KEY ? 'notdef' : isLigaKey(key) ? 'liga' : isVariationKey(key) ? 'variation' : 'char';
-    return { key, codePoint: c.unicode, kind, label: c.label, strokeCount: activeStrokes(c).length, variantCount: liveVariants(c).length };
+    const vs = parseVariationKey(key);
+    const mark = kind === 'notdef' ? '∅' : kind === 'liga' ? null : vs ? String.fromCodePoint(vs.base) : (Array.from(c.label)[0] ?? null);
+    const main =
+      kind === 'notdef' ? '.notdef (未定義)' : kind === 'liga' ? `合字 · ${c.label}` : vs ? `異体字 · VS${variationSelectorNumber(vs.selector)}` : key;
+    return { key, codePoint: c.unicode, kind, label: c.label, mark, main, strokeCount: activeStrokes(c).length, variantCount: liveVariants(c).length };
   }
   /** ゴミ箱に入っていない文字 */
   glyphEntries(): GlyphEntry[] {

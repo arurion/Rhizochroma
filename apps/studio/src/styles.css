@@ -174,7 +174,8 @@ button, input { font: inherit; color: inherit; }
   .row:hover, .stroke-row.is-hover { background-color: rgb(var(--accent-hover) / 0.24); }
   .row.is-selected:hover, .row[aria-pressed='true']:hover, .row[aria-current='true']:hover { background-color: rgb(var(--accent-active) / 0.42); }
 }
-.glyph-char { flex: none; width: 32px; font-size: 22px; line-height: 1; text-align: center; }
+/* 1 文字用 (幅 32px)。﷽ (U+FDFD) のように極端に横長な文字が隣の .row-main に被らないよう、はみ出しは切る */
+.glyph-char { flex: none; width: 32px; font-size: 22px; line-height: 1; text-align: center; overflow: hidden; white-space: nowrap; }
 .tag { flex: none; padding: 1px 6px; border-radius: var(--radius); background: rgb(244 114 182 / 0.22); color: #9d174d; font-size: 11px; }
 .has-actions { padding: 0 2px 0 0; }
 .row-hit {
@@ -330,6 +331,8 @@ select.text-input { appearance: auto; }
 .sheet-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 4px 0 16px; }
 .check-list { margin: 0 var(--row-pad-x); }
 .check-row { display: flex; align-items: center; gap: 10px; min-height: 36px; }
+/* 試し打ちの解析では、長い合字・ZWJ の絵文字列も出るので、内容に合わせて伸ばす (隣に被らない範囲で) */
+.check-row .glyph-char { width: auto; min-width: 32px; max-width: 40%; padding: 0 2px; }
 .check-row.ok .row-sub { color: #0b6b3a; }
 .check-row.ng .row-sub { color: var(--danger); font-weight: 600; }
 
