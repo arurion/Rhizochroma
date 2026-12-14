@@ -11,7 +11,7 @@ import {
 } from '@rhizochroma/core';
 import { customPresets, normalizeLibrary, toStoredPreset, type StoredPenPreset } from './presets';
 import { sanitizeFontSettings, type FontSettings } from './fontSettings';
-import { NOTDEF_KEY, glyphNameFor, isLigatureSequence, isValidCanvasKey, labelFor, ligaKey, ligatureGlyphName, ligatureLabel, parseGlyphKey, parseLigaKey, parseVariationKey, variationGlyphName, variationLabel } from './unicode';
+import { NOTDEF_KEY, glyphNameFor, isLigatureSequence, isZeroWidthChar, isValidCanvasKey, labelFor, ligaKey, ligatureGlyphName, ligatureLabel, parseGlyphKey, parseLigaKey, parseVariationKey, variationGlyphName, variationLabel } from './unicode';
 
 /**
  * 1.4.0: 異体字 (Unicode 異体字シーケンス: SVS / IVS) の専用グリフのキー `vs:…` を追加。
@@ -115,7 +115,7 @@ export function createCanvasForCodePoint(cp: number, variantId = 1): Canvas {
     glyphName: glyphNameFor(cp),
     unicode: cp,
     label: labelFor(cp),
-    advanceWidth: 1000,
+    advanceWidth: isZeroWidthChar(cp) ? 0 : 1000, // ZWJ など不可視のゼロ幅文字は 0
     deletedAt: null,
     activeVariantId: variantId,
     variants: [emptyVariant(variantId)],

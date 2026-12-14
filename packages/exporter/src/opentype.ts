@@ -3,9 +3,11 @@ import type { PathCommand } from '@rhizochroma/core';
 import {
   NOTDEF_KEY,
   activeStrokes,
+  createCanvasForCodePoint,
   glyphKey,
   glyphNameFor,
   isLigatureSequence,
+  isZeroWidthChar,
   isUnicodeScalar,
   ligaKey,
   ligatureGlyphName,
@@ -145,6 +147,16 @@ export function defaultNotdefPath(m: FontMetrics, advance: number): InstanceType
 
 const VALID_GLYPH_NAME = /^[A-Za-z_][A-Za-z0-9_.]{0,62}$/;
 
+/** すでに使われている名前なら、末尾に `.1` `.2` … を付けて一意にする (63 文字以内) */
+function uniqueName(name: string, used: ReadonlySet<string>): string {
+  if (!used.has(name)) return name;
+  for (let n = 1; ; n++) {
+    const suffix = `.${n}`;
+    const candidate = name.slice(0, 63 - suffix.length) + suffix;
+    if (!used.has(candidate)) return candidate;
+  }
+}
+
 export interface FontBuildOptions {
   /** ファミリー名 (日本語可。英語名・PostScript 名は ASCII に整え、元の名前は日本語の name レコードに書く) */
   familyName?: string;
@@ -196,6 +208,8 @@ export interface BuiltFont {
   warnings: BuildWarning[];
   /** 書き出した異体字 (基底 + 選択子 → グリフ番号。cmap Format 14 に入る) */
   variations: UvsMapping[];
+  /** 合字の構成要素として、描画なしで自動的に含めたゼロ幅・不可視の文字 (ZWJ など。送り幅 0・空の輪郭) */
+  invisibleGlyphs: number[];
   /**
    * .otf のバイト列。**書き出しはこちらを使う**: `font.toArrayBuffer()` は opentype.js の出力そのままで、
    * 異体字 (cmap Format 14) は含まない。異体字が無ければ同じ内容。
@@ -270,6 +284,22 @@ export function buildFont(project: Project, opts: FontBuildOptions = {}): BuiltF
     }
     entries.push({ cp, canvas });
   }
+  // 合字の構成要素になっているゼロ幅・不可視の文字 (ZWJ・ZWNJ・VS15/16 など) は、描画 (ストローク) が無くても、
+  // 送り幅 0・空の輪郭のグリフとして自動で含める (含めないと、その文字が cmap に無く、合字の規則が書き出せない)。
+  // ユーザーが描いたグリフがあれば、それを使う。
+  const haveCp = new Set(entries.map((e) => e.cp));
+  const invisibleGlyphs: number[] = [];
+  const referenced: number[][] = [...(project.ligatures ?? []).map((r) => r.sequence), ...ligaEntries.map((e) => e.seq)].filter(isLigatureSequence);
+  for (const seq of referenced) {
+    for (const cp of seq) {
+      if (isZeroWidthChar(cp) && !haveCp.has(cp)) {
+        haveCp.add(cp);
+        invisibleGlyphs.push(cp);
+        entries.push({ cp, canvas: createCanvasForCodePoint(cp) }); // 送り幅の既定は 0、輪郭は空
+      }
+    }
+  }
+  invisibleGlyphs.sort((a, b) => a - b);
   entries.sort((a, b) => a.cp - b.cp);
 
   const used = new Set<string>(['.notdef']);
@@ -294,7 +324,7 @@ export function buildFont(project: Project, opts: FontBuildOptions = {}): BuiltF
   ligaEntries.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
   for (const { key, seq, canvas } of ligaEntries) {
     let name = canvas.glyphName;
-    if (!VALID_GLYPH_NAME.test(name) || used.has(name)) name = ligatureGlyphName(seq);
+    if (!VALID_GLYPH_NAME.test(name) || used.has(name)) name = uniqueName(ligatureGlyphName(seq), used);
     used.add(name);
     indexByKey.set(key, glyphs.length);
     glyphs.push(new ot.Glyph({ name, advanceWidth: Math.round(canvas.advanceWidth * scale), path: canvasToFontPath(canvas, m, hint) }));
@@ -305,7 +335,7 @@ export function buildFont(project: Project, opts: FontBuildOptions = {}): BuiltF
   const vsWarnings: BuildWarning[] = [];
   for (const { key, base, selector, canvas } of vsEntries) {
     let name = canvas.glyphName;
-    if (!VALID_GLYPH_NAME.test(name) || used.has(name)) name = variationGlyphName(base, selector);
+    if (!VALID_GLYPH_NAME.test(name) || used.has(name)) name = uniqueName(variationGlyphName(base, selector), used);
     used.add(name);
     indexByKey.set(key, glyphs.length);
     variations.push({ base, selector, glyph: glyphs.length });
@@ -374,7 +404,7 @@ export function buildFont(project: Project, opts: FontBuildOptions = {}): BuiltF
   for (const l of ligatures) for (const script of opts.ligatureScripts ?? DEFAULT_LIGATURE_SCRIPTS) font.substitution.add('liga', { sub: l.componentGlyphs, by: l.glyph }, script);
   warnings.push(...vsWarnings);
   const toArrayBuffer = (): ArrayBuffer => appendCmapFormat14(font.toArrayBuffer(), variations);
-  return { font, codePoints, skipped, ligatures, warnings, variations, toArrayBuffer };
+  return { font, codePoints, skipped, ligatures, warnings, variations, invisibleGlyphs, toArrayBuffer };
 }
 
 /** .otf (OpenType) のバイト列。 */

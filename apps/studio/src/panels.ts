@@ -65,10 +65,10 @@ export function createLeftPane(ctrl: StudioController, helpers: PaneHelpers): Pa
     trashRows.hidden = !open;
     trashToggle.setAttribute('aria-expanded', String(open));
   });
-  // ---- 合字 (OpenType liga): ゴミ箱と同じ開閉セクション。2〜8 文字の並びを 1 つのグリフにする ----
+  // ---- 合字 (OpenType liga): ゴミ箱と同じ開閉セクション。2〜24 文字の並びを 1 つのグリフにする ----
   const ligaCount = h('span', { class: 'row-sub' });
   const ligaToggle = h('button', { class: 'row liga-toggle', type: 'button', 'aria-expanded': 'false' }, icon('liga'), h('span', { class: 'row-main' }, '合字'), ligaCount);
-  const seqInput = h('input', { class: 'text-input', type: 'text', placeholder: '構成する文字 (2〜8 文字。例: より / U+3088 U+308A)', 'aria-label': '合字の構成文字', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
+  const seqInput = h('input', { class: 'text-input', type: 'text', placeholder: '構成する文字 (2〜24 文字。例: より / U+1F468 U+200D U+1F469)', 'aria-label': '合字の構成文字', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
   const targetInput = h('input', { class: 'text-input', type: 'text', placeholder: '置換先の既存の文字 (省略可。例: ゟ)', 'aria-label': '合字の置換先の文字', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
   const ligaStatus = h('p', { class: 'hint', 'aria-live': 'polite' });
   const ligaForm = h('form', { class: 'liga-form' }, seqInput, targetInput, h('button', { class: 'btn btn-primary', type: 'submit' }, icon('plus'), h('span', null, '合字を追加')));
@@ -90,7 +90,7 @@ export function createLeftPane(ctrl: StudioController, helpers: PaneHelpers): Pa
       helpers.closeDrawer();
     } else {
       ligaStatus.textContent =
-        r.reason === 'exists' ? '同じ並びの合字は追加済みです (開きました)' : r.reason === 'bad-target' ? '置換先は 1 文字で入力してください' : '構成する文字は 2〜8 文字で入力してください';
+        r.reason === 'exists' ? '同じ並びの合字は追加済みです (開きました)' : r.reason === 'bad-target' ? '置換先は 1 文字で入力してください' : '構成する文字は 2〜24 文字で入力してください';
       if (r.reason === 'exists') helpers.closeDrawer();
     }
   });

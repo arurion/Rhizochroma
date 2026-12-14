@@ -649,7 +649,7 @@ describe('Studio (スモーク: 実際にマウントして操作する)', () =>
     const form = left.querySelector<HTMLFormElement>('.liga-form')!;
     seq.value = 'あ';
     form.dispatchEvent(new Event('submit', { cancelable: true }));
-    expect(body.textContent).toContain('2〜8 文字');
+    expect(body.textContent).toContain('2〜24 文字');
     expect(ctrl.ligatureEntries()).toHaveLength(0);
 
     seq.value = 'より';
