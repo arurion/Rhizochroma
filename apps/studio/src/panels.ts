@@ -1,3 +1,4 @@
+import { MAX_ADVANCE_WIDTH } from '@rhizochroma/format';
 import { VARIANT_NAME_MAX, type StudioController } from './controller';
 import { clear, h } from './dom';
 import { icon } from './icons';
@@ -341,11 +342,18 @@ export function createRightPane(ctrl: StudioController, helpers: PaneHelpers): P
   const advance = slider({
     label: '送り幅',
     min: 0,
-    max: 3000,
+    max: MAX_ADVANCE_WIDTH,
     step: 10,
     value: ctrl.advanceWidth,
     format: (v) => `${formatNumber(v)}`,
     onInput: (v) => ctrl.setAdvanceWidth(v),
+  });
+  // 数値の直接入力 (スライダーは 0〜8000 と広いので、細かい値はこちら)。確定 (change) で反映する
+  const advanceNum = h('input', { class: 'text-input', type: 'number', min: 0, max: MAX_ADVANCE_WIDTH, step: 1, inputmode: 'numeric', 'aria-label': '送り幅 (数値で指定)' });
+  advanceNum.addEventListener('change', () => {
+    const v = Number(advanceNum.value);
+    if (advanceNum.value.trim() !== '' && Number.isFinite(v)) ctrl.setAdvanceWidth(v);
+    advanceNum.value = String(ctrl.advanceWidth); // 丸め・範囲内への補正を戻す
   });
   const advanceSum = textButton('構成文字の合計に合わせる', () => {
     const w = ctrl.suggestedAdvance();
@@ -353,6 +361,7 @@ export function createRightPane(ctrl: StudioController, helpers: PaneHelpers): P
   });
   const syncAdvance = (): void => {
     advance.set(ctrl.advanceWidth);
+    advanceNum.value = String(ctrl.advanceWidth);
     const s = ctrl.suggestedAdvance();
     advanceSum.hidden = s === null;
     advanceSum.textContent = ctrl.currentKey.startsWith('vs:') ? '基底文字の送り幅に合わせる' : '構成文字の合計に合わせる';
@@ -372,7 +381,7 @@ export function createRightPane(ctrl: StudioController, helpers: PaneHelpers): P
       { class: 'pane-body content' },
       h('section', { class: 'group' }, h('h3', { class: 'group-title' }, 'ペン'), presetRows, width.el, smoothing.el, reset),
       h('section', { class: 'group' }, h('h3', { class: 'group-title' }, '表示'), guidesOn.el, xray.el, stylus.el),
-      h('section', { class: 'group' }, h('h3', { class: 'group-title' }, '送り幅'), advance.el, h('div', { class: 'btn-row' }, advanceSum)),
+      h('section', { class: 'group' }, h('h3', { class: 'group-title' }, '送り幅'), advance.el, h('label', { class: 'field' }, h('span', { class: 'field-label' }, '数値で指定 (最大 8000)'), advanceNum), h('div', { class: 'btn-row' }, advanceSum)),
       h('section', { class: 'group' }, h('div', { class: 'group-head' }, h('h3', { class: 'group-title' }, '案 (書き出されるのは採用中の案)'), h('span', { class: 'head-actions' }, newVariantBtn, dupVariantBtn)), variantRows, h('div', { class: 'btn-row' }, boldBtn, lightBtn)),
       h('section', { class: 'group' }, h('div', { class: 'group-head' }, strokeTitle, playBtn), strokeRows),
       h('div', { class: 'pane-foot' }, textButton('詳細設定', () => helpers.openSettings(), { icon: 'gear' })),

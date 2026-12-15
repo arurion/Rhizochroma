@@ -6,7 +6,7 @@ import { popLast, purgeGlyph as purgeGlyphList, restoreVariant as restoreVariant
 import { NOTDEF_KEY, glyphKey, isLigatureSequence, isUnicodeScalar, isVariationSequence, ligaKey, parseLigaKey, variationKey } from './unicode';
 
 /** 送り幅の上限 (EM 1000 基準)。合字の横長のグリフでも足りる大きさ */
-export const MAX_ADVANCE_WIDTH = 4000;
+export const MAX_ADVANCE_WIDTH = 8000;
 
 export interface StrokeInput {
   /** 描いたときに選んだプリセット名 (由来の表示用) */

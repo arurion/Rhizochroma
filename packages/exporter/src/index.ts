@@ -6,3 +6,4 @@ export * from './traceText';
 export * from './fontNames';
 export * from './projectFont';
 export * from './cmapFormat14';
+export * from './frame';

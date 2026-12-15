@@ -139,6 +139,9 @@ describe('ProjectStore: 送り幅 (advanceWidth)', () => {
     expect(s.getCanvas(key)!.advanceWidth).toBe(0);
     expect(s.setAdvanceWidth(key, 99999)).toBe(true);
     expect(s.getCanvas(key)!.advanceWidth).toBe(MAX_ADVANCE_WIDTH);
+    expect(MAX_ADVANCE_WIDTH).toBe(8000); // ﷽・楔形文字・大型の合字まで
+    expect(s.setAdvanceWidth(key, 7500)).toBe(true);
+    expect(s.getCanvas(key)!.advanceWidth).toBe(7500);
     expect(s.setAdvanceWidth(key, Number.NaN)).toBe(false);
     expect(s.setAdvanceWidth('U+FFFF', 500)).toBe(false);
   });
