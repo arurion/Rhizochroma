@@ -1,4 +1,5 @@
 import { buildStrokeOutline, type PathCommand } from '@rhizochroma/core';
+import { contentFrame } from './frame';
 import { activeStrokes, type Canvas, type Stroke } from '@rhizochroma/format';
 
 /** 小数 `digits` 桁で丸め、末尾のゼロと -0 を除く。 */
@@ -44,7 +45,7 @@ export function safeColor(color: string): string {
 }
 
 export interface SvgOptions {
-  /** 出力サイズ [px]。viewBox は常に EM スクエア `0 0 1000 1000` (既定 1000) */
+  /** 出力サイズ [px] (EM 1000 あたり。既定 1000)。viewBox は通常 EM スクエア `0 0 1000 1000`。送り幅が 1000 を超える・線がはみ出す大きなグリフは、内容に合わせて広がる */
   size?: number;
   /** 非表示ストロークも含める (既定 false) */
   includeHidden?: boolean;
@@ -56,15 +57,16 @@ export interface SvgOptions {
 /** 1 文字 (キャンバス) の**採用中の案**を EM スクエアの SVG として出力する。ストロークごとに 1 つの `<path>`。 */
 export function canvasToSvg(canvas: Canvas, opts: SvgOptions = {}): string {
   const size = opts.size ?? 1000;
-  const paths = activeStrokes(canvas)
-    .filter((s) => opts.includeHidden || s.visible)
+  const shown = activeStrokes(canvas).filter((s) => opts.includeHidden || s.visible);
+  const f = contentFrame(canvas.advanceWidth, shown.map((s) => ({ ...s, visible: true })));
+  const paths = shown
     .map((s) => {
       const d = pathToSvgD(strokeOutline(s), opts.digits ?? 3);
       return d === '' ? '' : `<path id="stroke-${s.id}" fill="${safeColor(opts.color ?? s.color)}" d="${d}"/>`;
     })
     .filter((p) => p !== '');
   return (
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000" width="${size}" height="${size}"` +
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${f.x} ${f.y} ${f.w} ${f.h}" width="${(size * f.w) / 1000}" height="${(size * f.h) / 1000}"` +
     ` role="img" aria-label="${escapeAttr(canvas.label)}">${paths.join('')}</svg>`
   );
 }

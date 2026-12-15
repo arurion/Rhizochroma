@@ -225,6 +225,38 @@ describe('Studio (スモーク: 実際にマウントして操作する)', () =>
     expect(line()!.getAttribute('x1')).toBe('1000');
   });
 
+  it('送り幅: 上限は 8000。スライダーと数値入力の両方で指定でき、範囲外・不正な値は補正して入力欄へ戻す', () => {
+    ctrl.addGlyphs('﷽');
+    const group = Array.from(root.querySelectorAll<HTMLElement>('.pane-right .group')).find((g) => g.querySelector('.group-title')?.textContent === '送り幅')!;
+    const range = group.querySelector<HTMLInputElement>('input[type="range"]')!;
+    const num = group.querySelector<HTMLInputElement>('input[aria-label="送り幅 (数値で指定)"]')!;
+    expect(range.max).toBe('8000');
+    expect(num.max).toBe('8000');
+    expect(num.value).toBe('1000');
+    const fire = (el: Element, t: string) => el.dispatchEvent(new Event(t, { bubbles: true }));
+    num.value = '5230';
+    fire(num, 'change');
+    expect(ctrl.advanceWidth).toBe(5230);
+    expect(range.value).toBe('5230');
+    num.value = '99999'; // 範囲外 → 上限へ補正され、入力欄にも戻る
+    fire(num, 'change');
+    expect(ctrl.advanceWidth).toBe(8000);
+    expect(num.value).toBe('8000');
+    num.value = '';
+    fire(num, 'change'); // 空 → 変えない
+    expect(ctrl.advanceWidth).toBe(8000);
+    expect(num.value).toBe('8000');
+    num.value = '1234.6';
+    fire(num, 'change'); // 小数は丸める
+    expect(ctrl.advanceWidth).toBe(1235);
+    range.value = '7000';
+    fire(range, 'input');
+    expect(ctrl.advanceWidth).toBe(7000);
+    expect(num.value).toBe('7000');
+    ctrl.addGlyphs('あ'); // 文字を切り替えると、その文字の値になる
+    expect(num.value).toBe('1000');
+  });
+
   it('送り幅: 合字では「構成文字の合計に合わせる」ボタンが出て、押すと合計になる。通常の文字では出ない', () => {
     ctrl.addGlyphs('よ');
     ctrl.setAdvanceWidth(700);
