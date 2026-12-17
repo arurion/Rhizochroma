@@ -5,20 +5,37 @@ export interface ViewState {
   panY: number;
 }
 
-export const MIN_ZOOM = 0.5;
+/** 横長の大きなグリフ (送り幅 8000 など) の紙全体を画面に収められるよう、小さく取る */
+export const MIN_ZOOM = 0.05;
 export const MAX_ZOOM = 8;
 export const INITIAL_VIEW: Readonly<ViewState> = { zoom: 1, panX: 0, panY: 0 };
 
 const clamp = (v: number, lo: number, hi: number): number => (Number.isNaN(v) ? lo : Math.min(Math.max(v, lo), hi));
 
-/** 紙が完全に画面外へ逃げないよう、パンを「拡大後の紙の半径」以内に収める。 */
-export function clampView(v: ViewState, paperSize: number): ViewState {
+/** 紙の大きさ [CSS px、拡大前]。正方形なら数値ひとつでもよい。 */
+export type PaperSize = number | { w: number; h: number };
+const paperW = (p: PaperSize): number => (typeof p === 'number' ? p : p.w);
+const paperH = (p: PaperSize): number => (typeof p === 'number' ? p : p.h);
+
+/** 紙が完全に画面外へ逃げないよう、パンを「拡大後の紙の半径」(縦横それぞれ) 以内に収める。 */
+export function clampView(v: ViewState, paperSize: PaperSize): ViewState {
   const zoom = clamp(v.zoom, MIN_ZOOM, MAX_ZOOM);
-  const limit = (zoom * Math.max(paperSize, 1)) / 2;
-  return { zoom, panX: clamp(v.panX, -limit, limit), panY: clamp(v.panY, -limit, limit) };
+  const lx = (zoom * Math.max(paperW(paperSize), 1)) / 2;
+  const ly = (zoom * Math.max(paperH(paperSize), 1)) / 2;
+  return { zoom, panX: clamp(v.panX, -lx, lx), panY: clamp(v.panY, -ly, ly) };
 }
 
-export function panBy(v: ViewState, dx: number, dy: number, paperSize: number): ViewState {
+/**
+ * 紙全体が画面 (ステージ) に収まる倍率。1 を超えない (小さい紙を拡大しない)。ステージの大きさが不明 (0) なら 1。
+ * `margin` は、ステージの周りに空ける余白の合計 [px] (紙の初期サイズ = min(ステージ) - 24 と同じ)。
+ */
+export function fitZoomFor(stageW: number, stageH: number, paperW_: number, paperH_: number, margin = 24): number {
+  if (!(stageW > 0) || !(stageH > 0) || !(paperW_ > 0) || !(paperH_ > 0)) return 1;
+  const z = Math.min(1, Math.max(stageW - margin, 1) / paperW_, Math.max(stageH - margin, 1) / paperH_);
+  return clamp(z, MIN_ZOOM, 1);
+}
+
+export function panBy(v: ViewState, dx: number, dy: number, paperSize: PaperSize): ViewState {
   return clampView({ ...v, panX: v.panX + dx, panY: v.panY + dy }, paperSize);
 }
 
@@ -31,7 +48,7 @@ export function zoomAt(
   factor: number,
   q: { x: number; y: number },
   c: { x: number; y: number },
-  paperSize: number,
+  paperSize: PaperSize,
 ): ViewState {
   if (!Number.isFinite(factor) || factor <= 0) return v;
   const next = clamp(v.zoom * factor, MIN_ZOOM, MAX_ZOOM);

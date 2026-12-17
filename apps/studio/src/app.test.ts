@@ -198,7 +198,7 @@ describe('Studio (スモーク: 実際にマウントして操作する)', () =>
     expect(sliders.map((el) => el.closest('.group')!.querySelector('.group-title')!.textContent)).toEqual(['ペン', 'ペン', '送り幅']);
   });
 
-  it('送り幅: スライダーで変えると文字の送り幅になり、キャンバスの右端ガイド線が動く。1000 を超えると枠の端に寄せる', async () => {
+  it('送り幅: スライダーで変えると文字の送り幅になり、キャンバスの右端ガイド線が動く。1000 を超えると紙が横へ伸びる', async () => {
     ctrl.addGlyphs('あ');
     const flush = () => new Promise((r) => setTimeout(r, 40));
     await flush();
@@ -215,9 +215,9 @@ describe('Studio (スモーク: 実際にマウントして操作する)', () =>
     expect(line()!.classList.contains('is-over')).toBe(false);
     ctrl.setAdvanceWidth(1400);
     await flush();
-    expect(line()!.getAttribute('x1')).toBe('1000');
-    expect(line()!.classList.contains('is-over')).toBe(true);
-    expect(root.querySelector('.guide-advance-label')!.textContent).toContain('枠の外');
+    expect(line()!.getAttribute('x1')).toBe('1400'); // 紙が送り幅まで伸びるので、実際の位置に引く
+    expect(line()!.classList.contains('is-over')).toBe(false);
+    expect(root.querySelector('.guide-advance-label')!.textContent).toBe('送り幅 1400');
     // 文字ごとに持つ: 別の文字へ移ると、その文字の値になる
     ctrl.addGlyphs('い');
     await flush();
@@ -956,6 +956,133 @@ describe('Studio (スモーク: 実際にマウントして操作する)', () =>
     input.dispatchEvent(new Event('input', { bubbles: true }));
     await new Promise((r) => setTimeout(r, 330));
     expect(Array.from(modal.querySelectorAll('.trial .check-row .glyph-char')).map((e) => e.textContent)).toEqual(['あ', 'い']);
+  });
+
+  describe('大きなグリフ (送り幅 > 1000・枠の外にも描く)', () => {
+    const flush = () => new Promise((r) => setTimeout(r, 40));
+    const paper = () => q<HTMLElement>('.paper');
+    const vb = (cls: string) => root.querySelector(`svg.${cls}`)!.getAttribute('viewBox');
+    const pointerAt = (stage: HTMLElement, id: number, type: string, x: number, y: number) => stage.dispatchEvent(pointer(type, { id, x, y }));
+
+    it('通常の文字は従来どおり: 紙は EM スクエア (正方形)、viewBox は 0 0 1000 1000', async () => {
+      ctrl.addGlyphs('あ');
+      await flush();
+      expect([paper().style.width, paper().style.height]).toEqual(['320px', '320px']);
+      for (const c of ['guides', 'xray', 'edit']) expect(vb(c), c).toBe('0 0 1000 1000');
+      expect(root.querySelector('.paper-bleed')).toBeNull();
+    });
+
+    it('送り幅 3000: 紙が横へ伸びて上下左右に余白が付く (縦の基準は 1000 EM のまま)。viewBox・余白の塗り・送り幅の線が揃う', async () => {
+      ctrl.addGlyphs('﷽');
+      ctrl.setAdvanceWidth(3000);
+      await flush();
+      // size 320 px = 1000 EM: 幅 3500 EM = 1120px、高さ 1500 EM = 480px
+      expect([paper().style.width, paper().style.height]).toEqual(['1120px', '480px']);
+      for (const c of ['guides', 'xray', 'edit']) expect(vb(c), c).toBe('-250 -250 3500 1500');
+      expect(root.querySelector('.paper-bleed')!.getAttribute('d')).toBe('M-250 -250h3500v1500h-3500z M0 0h3000v1000h-3000z'); // 書ける範囲の外を塗る
+      const line = root.querySelector('.guide-advance')!;
+      expect([line.getAttribute('x1'), line.getAttribute('y1'), line.getAttribute('y2')]).toEqual(['3000', '-250', '1250']);
+    });
+
+    it('枠の外 (x > 1000, y < 0, y > 1000) にも描け、座標はそのまま保存される。送り幅を戻すと、枠の外に線があるので紙は広いまま', async () => {
+      ctrl.addGlyphs('﷽');
+      ctrl.setAdvanceWidth(3000);
+      await flush();
+      const stage = q<HTMLElement>('.stage');
+      // 紙 (3500×1500 EM) を 1750×750 px (0.5px/EM) として配置する
+      paper().getBoundingClientRect = () => ({ left: 0, top: 0, width: 1750, height: 750, right: 1750, bottom: 750, x: 0, y: 0, toJSON: () => ({}) });
+      pointerAt(stage, 1, 'pointerdown', 1500, 20); // EM (2750, -210): 枠の上の余白
+      for (let i = 1; i <= 6; i++) pointerAt(stage, 1, 'pointermove', 1500 + i * 30, 20 + i * 95); // 下へ、y = 1000 EM を超える (client 590 → EM 930... 最後は 20+570 = 590)
+      pointerAt(stage, 1, 'pointerup', 1680, 740); // EM (3110, 1230): 枠の下の余白
+      expect(ctrl.currentStrokes).toHaveLength(1);
+      const pts = ctrl.currentStrokes[0]!.rawPoints;
+      expect(pts[0]!.x).toBeCloseTo(-250 + (1500 / 1750) * 3500, 6); // 2750
+      expect(pts[0]!.y).toBeCloseTo(-250 + (20 / 750) * 1500, 6); // -210
+      expect(Math.min(...pts.map((p) => p.y))).toBeLessThan(0);
+      expect(Math.max(...pts.map((p) => p.y))).toBeGreaterThan(1000);
+      expect(Math.max(...pts.map((p) => p.x))).toBeGreaterThan(1000);
+      // 送り幅を 1000 に戻しても、はみ出した線は消えない (紙が広いまま)
+      ctrl.setAdvanceWidth(1000);
+      await flush();
+      expect(Number(vb('guides')!.split(' ')[2])).toBeGreaterThan(1500);
+    });
+
+    it('紙の外 (余白の外) からは描き始めない', async () => {
+      ctrl.addGlyphs('﷽');
+      ctrl.setAdvanceWidth(3000);
+      await flush();
+      const stage = q<HTMLElement>('.stage');
+      paper().getBoundingClientRect = () => ({ left: 100, top: 100, width: 1750, height: 750, right: 1850, bottom: 850, x: 100, y: 100, toJSON: () => ({}) });
+      pointerAt(stage, 2, 'pointerdown', 50, 50); // 紙の左上の外
+      pointerAt(stage, 2, 'pointermove', 300, 300);
+      pointerAt(stage, 2, 'pointerup', 400, 400);
+      expect(ctrl.currentStrokes).toHaveLength(0);
+    });
+
+    it('「枠の外にも描く」(bleed) の設定: 通常の文字でも余白付きの広い紙になる。切ると元に戻る。右ペインのスイッチと連動', async () => {
+      ctrl.addGlyphs('あ');
+      const sw = Array.from(root.querySelectorAll<HTMLButtonElement>('.pane-right button[role="switch"]')).find((b) => b.textContent?.includes('枠の外にも描く'))!;
+      expect(sw.getAttribute('aria-checked')).toBe('false');
+      sw.click();
+      expect(ctrl.prefs.bleed).toBe(true);
+      await flush();
+      expect(vb('guides')).toBe('-250 -250 1500 1500');
+      expect([paper().style.width, paper().style.height]).toEqual(['480px', '480px']);
+      sw.click();
+      await flush();
+      expect(vb('guides')).toBe('0 0 1000 1000');
+      expect(paper().style.width).toBe('320px');
+    });
+
+    it('fit: 広がった横長の紙全体が画面に収まる倍率になる (縮小)。通常の文字では 1。文字を切り替えると、その文字の紙に合わせ直す', async () => {
+      ctrl.addGlyphs('あ');
+      const stage = q<HTMLElement>('.stage');
+      Object.defineProperty(stage, 'clientWidth', { value: 800, configurable: true });
+      Object.defineProperty(stage, 'clientHeight', { value: 600, configurable: true });
+      const zoom = (): number => Number(/scale\(([\d.]+)\)/.exec(paper().style.transform)![1]);
+      const fitHidden = (): boolean => Boolean(q<HTMLButtonElement>('.fit-btn').hidden);
+      ctrl.setAdvanceWidth(6000); // 紙: 6500 × 1500 EM = 2080 × 480 px (size 320)
+      await flush();
+      expect(zoom()).toBeCloseTo((800 - 24) / 2080, 4);
+      expect(fitHidden()).toBe(true); // 収まった状態 = fit。戻すボタンは出ない
+      ctrl.addGlyphs('い'); // 通常の文字 → 紙は EM スクエア → 倍率 1
+      await flush();
+      expect(zoom()).toBeCloseTo(1, 6);
+      expect([paper().style.width, paper().style.height]).toEqual(['320px', '320px']);
+    });
+
+    it('fit ボタン: 拡大して動かすと出て、押すと紙全体が収まる位置に戻る (大きなグリフでは縮小した位置)', async () => {
+      ctrl.addGlyphs('﷽');
+      const stage = q<HTMLElement>('.stage');
+      Object.defineProperty(stage, 'clientWidth', { value: 800, configurable: true });
+      Object.defineProperty(stage, 'clientHeight', { value: 600, configurable: true });
+      ctrl.setAdvanceWidth(6000);
+      await flush();
+      const fit = (): number => Number(/scale\(([\d.]+)\)/.exec(paper().style.transform)![1]);
+      const z0 = fit();
+      expect(z0).toBeLessThan(1);
+      stage.dispatchEvent(Object.assign(new Event('wheel', { bubbles: true, cancelable: true }), { ctrlKey: true, deltaY: -200, deltaX: 0, clientX: 400, clientY: 300 }));
+      await flush();
+      expect(fit()).toBeGreaterThan(z0);
+      const btn = q<HTMLButtonElement>('.fit-btn');
+      expect(btn.hidden).toBe(false);
+      btn.click();
+      await flush();
+      expect(fit()).toBeCloseTo(z0, 6); // 縮小した「紙全体が収まる」倍率に戻る (1 ではない)
+      expect(btn.hidden).toBe(true);
+    });
+
+    it('合字の下絵: 送り幅が 1000 を超えると、構成文字は送り幅いっぱいに等分して並ぶ (1000 以下なら従来どおり EM スクエアに等分)', async () => {
+      ctrl.addGlyphs('より');
+      ctrl.addLigature('より');
+      await flush();
+      const t = (slot: number) => root.querySelector(`.underlay[data-slot="${slot}"]`)!.getAttribute('transform');
+      expect([t(0), t(1)]).toEqual(['translate(0 0) scale(0.5 1)', 'translate(500 0) scale(0.5 1)']);
+      ctrl.setAdvanceWidth(3000);
+      await flush();
+      expect([t(0), t(1)]).toEqual(['translate(0 0) scale(1.5 1)', 'translate(1500 0) scale(1.5 1)']);
+      expect(root.querySelector('.underlay-split')!.getAttribute('x1')).toBe('1500');
+    });
   });
 
   it('文字をゴミ箱へ → 左のゴミ箱に出て、復元で戻る。完全削除は確認を出し、キャンセルなら消えない', () => {

@@ -205,3 +205,30 @@ describe('prefs', () => {
     expect(savePrefs({ getItem: () => null, setItem: () => { throw new Error('quota'); } }, DEFAULT_PREFS)).toBe(false);
   });
 });
+
+import { fitZoomFor } from './view';
+
+describe('view: 大きなグリフの紙 (横長) への対応', () => {
+  it('MIN_ZOOM は横長の紙全体を収められる小ささ (送り幅 8000 の紙も、狭い画面に収まる)', () => {
+    expect(MIN_ZOOM).toBeLessThanOrEqual(0.05);
+    expect(fitZoomFor(360, 600, 320 * 8.5, 320 * 1.5)).toBeGreaterThanOrEqual(MIN_ZOOM);
+  });
+
+  it('fitZoomFor: 紙全体が収まる倍率。1 を超えない。ステージが不明なら 1', () => {
+    expect(fitZoomFor(800, 600, 320, 320)).toBe(1); // 通常の紙は縮めない
+    expect(fitZoomFor(800, 600, 2080, 480)).toBeCloseTo(776 / 2080, 9); // 横長: 幅で決まる
+    expect(fitZoomFor(800, 600, 400, 1600)).toBeCloseTo(576 / 1600, 9); // 縦長: 高さで決まる
+    expect(fitZoomFor(800, 600, 10_000_000, 480)).toBe(MIN_ZOOM); // 極端でも MIN_ZOOM 以上
+    for (const bad of [0, -1, NaN]) expect(fitZoomFor(bad, 600, 2080, 480)).toBe(1);
+    expect(fitZoomFor(800, 600, 0, 480)).toBe(1);
+  });
+
+  it('clampView / panBy: 縦横別の紙の大きさ ({ w, h }) で、パンの範囲を決める。数値 (正方形) も従来どおり', () => {
+    const v = { zoom: 1, panX: 9999, panY: 9999 };
+    expect(clampView(v, 400)).toEqual({ zoom: 1, panX: 200, panY: 200 });
+    expect(clampView(v, { w: 2000, h: 400 })).toEqual({ zoom: 1, panX: 1000, panY: 200 });
+    expect(clampView({ zoom: 0.5, panX: -9999, panY: -9999 }, { w: 2000, h: 400 })).toEqual({ zoom: 0.5, panX: -500, panY: -100 });
+    expect(panBy({ zoom: 1, panX: 0, panY: 0 }, 5000, 5000, { w: 2000, h: 400 })).toEqual({ zoom: 1, panX: 1000, panY: 200 });
+    expect(zoomAt({ zoom: 1, panX: 0, panY: 0 }, 0.001, { x: 0, y: 0 }, { x: 0, y: 0 }, { w: 2000, h: 400 }).zoom).toBe(MIN_ZOOM);
+  });
+});
