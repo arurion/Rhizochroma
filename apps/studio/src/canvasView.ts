@@ -1,12 +1,12 @@
 import { bendRaw, buildStrokeOutline, distanceToPolyline, pickHandleIndices, translateRaw, type RawPoint, type StrokeOptions } from '@rhizochroma/core';
-import { LayeredCanvas, metricsOf, pathToSvgD, strokeOutline } from '@rhizochroma/exporter';
+import { EM_FRAME, LayeredCanvas, metricsOf, paperFrame, pathToSvgD, strokeOutline, type Frame } from '@rhizochroma/exporter';
 import { frameAt, planAnimation, prefixByFraction, type AnimPlan } from './anim';
 import type { StudioController } from './controller';
 import { clear, h } from './dom';
 import { TouchNavigator, type NavAction } from './gestures';
 import { guideShapes, xrayGeometry } from './guides';
 import { icon } from './icons';
-import { INITIAL_VIEW, panBy, viewTransformCss, zoomAt, type ViewState } from './view';
+import { INITIAL_VIEW, clampView, fitZoomFor, panBy, viewTransformCss, zoomAt, type PaperSize, type ViewState } from './view';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const svgEl = (tag: string, attrs: Record<string, string | number>): SVGElement => {
@@ -61,6 +61,8 @@ export class CanvasView {
   readonly #nav: TouchNavigator;
   #size = 320;
   #view: ViewState = { ...INITIAL_VIEW };
+  /** 紙の範囲 (EM)。通常は EM スクエア。大きなグリフでは横に伸び、上下左右に余白が付く (paperFrame) */
+  #frame: Frame = { ...EM_FRAME };
   #drawing: Drawing | null = null;
   #editDrag: EditDrag | null = null;
   /** 形を整えるモードで選択している頂点 (つまみをタップ/ドラッグすると選ぶ)。余白のドラッグはこの頂点 (無ければ線全体) を動かす */
@@ -129,22 +131,68 @@ export class CanvasView {
   layout(): void {
     const w = this.el.clientWidth;
     const h2 = this.el.clientHeight;
+    const atFit = this.#isFit();
     if (w > 0 && h2 > 0) this.#size = Math.max(120, Math.floor(Math.min(w, h2) - 24));
-    this.#paper.style.width = `${this.#size}px`;
-    this.#paper.style.height = `${this.#size}px`;
+    this.#frame = this.#computeFrame();
+    this.#applyFrameAttrs();
+    this.#view = atFit ? this.#fitView() : clampView(this.#view, this.#paperPx());
     this.#applyView(false);
     this.#rebuffer();
     this.requestRender();
   }
 
+  /** 紙全体が画面に収まる位置・倍率に戻す (fit)。大きなグリフでは、広がった横長の紙全体が収まるよう縮小する。 */
   resetView(): void {
-    this.#view = { ...INITIAL_VIEW };
+    this.#view = this.#fitView();
     this.#applyView(true);
+  }
+
+  // ---- 紙の範囲 (frame): 通常は EM スクエア。大きなグリフでは横に伸び、上下左右に余白 ----
+  #computeFrame(): Frame {
+    return paperFrame(this.#ctrl.advanceWidth, this.#ctrl.currentStrokes, this.#ctrl.prefs.bleed);
+  }
+  /** 紙の大きさ [CSS px、ズーム前]。縦は常に EM 1000 = size (線の太さの基準を変えない) */
+  #paperPx(): { w: number; h: number } {
+    return { w: (this.#size * this.#frame.w) / 1000, h: (this.#size * this.#frame.h) / 1000 };
+  }
+  #fitView(): ViewState {
+    const p = this.#paperPx();
+    return { zoom: fitZoomFor(this.el.clientWidth, this.el.clientHeight, p.w, p.h), panX: 0, panY: 0 };
+  }
+  #isFit(): boolean {
+    const f = this.#fitView();
+    return Math.abs(this.#view.zoom - f.zoom) < 1e-6 && this.#view.panX === 0 && this.#view.panY === 0;
+  }
+  #applyFrameAttrs(): void {
+    const f = this.#frame;
+    const p = this.#paperPx();
+    this.#paper.style.width = `${p.w}px`;
+    this.#paper.style.height = `${p.h}px`;
+    const vb = `${f.x} ${f.y} ${f.w} ${f.h}`;
+    for (const svg of [this.#guides, this.#xray, this.#edit]) svg.setAttribute('viewBox', vb);
+  }
+  /**
+   * 紙の範囲が変わったら (送り幅・はみ出した線・設定・文字の切り替え) 反映する。変わったら true。
+   * 表示が fit (初期位置) のとき、または `forceFit` のときは、新しい紙全体が収まるよう fit し直す
+   * (ズーム中に線を足しただけで、見ている位置が飛ばないように、それ以外は位置を保つ)。
+   */
+  #syncFrame(forceFit: boolean): boolean {
+    const next = this.#computeFrame();
+    const f = this.#frame;
+    if (next.x === f.x && next.y === f.y && next.w === f.w && next.h === f.h) return false;
+    const atFit = this.#isFit();
+    this.#frame = next;
+    this.#applyFrameAttrs();
+    this.#view = forceFit || atFit ? this.#fitView() : clampView(this.#view, this.#paperPx());
+    this.#applyView(false);
+    this.#rebuffer();
+    return true;
   }
 
   /** コントローラの通知を受けて再描画する。 */
   onController(reason: string): void {
     if (reason === 'glyph' || reason === 'project' || reason === 'hover' || reason === 'prefs' || reason === 'pathedit' || reason === 'selection' || reason.startsWith('store:')) {
+      this.#syncFrame(reason === 'glyph' || reason === 'project' || reason === 'prefs');
       if (reason === 'glyph' || reason === 'project') this.stopAnimation();
       if (this.#editDrag && this.#ctrl.pathEditTargetId !== this.#editDrag.id) this.#cancelEditDrag();
       if (this.#ctrl.pathEditTargetId === null) this.#selNode = null;
@@ -285,21 +333,29 @@ export class CanvasView {
       { em: p.guideEm, face: p.guideFace, baseline: p.guideBaseline, center: p.guideCenter },
       { ascender: m.ascender, unitsPerEm: m.unitsPerEm },
     );
+    // 枠の外 (余白): 書ける範囲 [0, 送り幅] × [0, 1000] の外側を薄く塗って、EM の枠との違いが分かるようにする
+    const fr = this.#frame;
+    if (fr.x !== 0 || fr.y !== 0 || fr.w !== 1000 || fr.h !== 1000) {
+      const W = Math.max(1000, this.#ctrl.advanceWidth);
+      this.#guides.append(svgEl('path', { class: 'paper-bleed', 'fill-rule': 'evenodd', d: `M${fr.x} ${fr.y}h${fr.w}v${fr.h}h${-fr.w}z M0 0h${W}v1000h${-W}z` }));
+    }
     // 合字の下絵ガイド: 構成する各文字を、スロット (1000 ÷ 文字数) の幅へ横に縮めて薄く並べる (書き出しには含まれない)
     for (const u of this.#ctrl.underlay() ?? []) {
-      const g = svgEl('g', { class: 'underlay', 'data-slot': u.slot, transform: `translate(${(1000 * u.slot) / u.count} 0) scale(${1 / u.count} 1)` });
+      // 合字は、送り幅 (1000 を超えるとき) いっぱいに等分する。異体字 (1 スロット) は横に縮めない
+      const total = u.count > 1 ? Math.max(1000, this.#ctrl.advanceWidth) : 1000;
+      const slotW = total / u.count;
+      const g = svgEl('g', { class: 'underlay', 'data-slot': u.slot, transform: `translate(${slotW * u.slot} 0) scale(${slotW / 1000} 1)` });
       for (const s of u.strokes) g.append(svgEl('path', { class: 'underlay-path', d: pathToSvgD(strokeOutline(s)) }));
       this.#guides.append(g);
-      if (u.slot > 0) this.#guides.append(svgEl('line', { class: 'underlay-split', x1: (1000 * u.slot) / u.count, y1: 0, x2: (1000 * u.slot) / u.count, y2: 1000, 'vector-effect': 'non-scaling-stroke' }));
+      if (u.slot > 0) this.#guides.append(svgEl('line', { class: 'underlay-split', x1: slotW * u.slot, y1: 0, x2: slotW * u.slot, y2: 1000, 'vector-effect': 'non-scaling-stroke' }));
     }
     // 送り幅の右端ガイド線 (EM の枠と同じ表示の切り替えに従う)。1000 を超えるときは枠の右端に寄せて、はみ出しを示す
     if (p.guideEm) {
+      // 送り幅の右端ガイド線。紙は送り幅まで伸びるので、1000 を超えてもそのままの位置に引く
       const aw = this.#ctrl.advanceWidth;
-      const over = aw > 1000;
-      const x = Math.min(Math.max(aw, 0), 1000);
-      this.#guides.append(svgEl('line', { class: `guide-advance${over ? ' is-over' : ''}`, x1: x, y1: 0, x2: x, y2: 1000, 'vector-effect': 'non-scaling-stroke' }));
-      const label = svgEl('text', { class: 'guide-advance-label', x: Math.max(x - 8, 8), y: 30, 'text-anchor': 'end' });
-      label.textContent = `送り幅 ${aw}${over ? ' (枠の外)' : ''}`;
+      this.#guides.append(svgEl('line', { class: 'guide-advance', x1: aw, y1: this.#frame.y, x2: aw, y2: this.#frame.y + this.#frame.h, 'vector-effect': 'non-scaling-stroke' }));
+      const label = svgEl('text', { class: 'guide-advance-label', x: Math.max(aw - 8, 8), y: 30, 'text-anchor': 'end' });
+      label.textContent = `送り幅 ${aw}`;
       this.#guides.append(label);
     }
     for (const g of shapes) {
@@ -333,13 +389,12 @@ export class CanvasView {
 
   #rebuffer(): void {
     const dpr = typeof devicePixelRatio === 'number' && devicePixelRatio > 0 ? devicePixelRatio : 1;
-    this.#layered.resize(this.#size, dpr * this.#view.zoom, { maxDpr: 6 });
+    this.#layered.resize(this.#size, dpr * this.#view.zoom, { maxDpr: 6 }, this.#frame);
   }
 
   #applyView(rebufferSoon: boolean): void {
     this.#paper.style.transform = viewTransformCss(this.#view);
-    const changed = this.#view.zoom !== 1 || this.#view.panX !== 0 || this.#view.panY !== 0;
-    this.#fit.hidden = !changed;
+    this.#fit.hidden = this.#isFit();
     if (this.#ctrl.prefs.xray) this.requestRender();
     if (rebufferSoon) {
       if (this.#rebufferTimer) clearTimeout(this.#rebufferTimer);
@@ -354,9 +409,11 @@ export class CanvasView {
   // ---- ポインタ入力 ----
   #toEm(e: { clientX: number; clientY: number }): { x: number; y: number; inside: boolean } {
     const r = this.#paper.getBoundingClientRect();
-    const x = ((e.clientX - r.left) / (r.width || 1)) * 1000;
-    const y = ((e.clientY - r.top) / (r.height || 1)) * 1000;
-    return { x, y, inside: x >= 0 && x <= 1000 && y >= 0 && y <= 1000 };
+    const f = this.#frame;
+    const x = f.x + ((e.clientX - r.left) / (r.width || 1)) * f.w;
+    const y = f.y + ((e.clientY - r.top) / (r.height || 1)) * f.h;
+    // 紙の内側 (大きなグリフでは余白を含む) なら、そこから描き始められる
+    return { x, y, inside: x >= f.x && x <= f.x + f.w && y >= f.y && y <= f.y + f.h };
   }
 
   #rawPoint(e: PointerEvent): RawPoint {
@@ -461,9 +518,9 @@ export class CanvasView {
     const r = this.el.getBoundingClientRect();
     if (e.ctrlKey) {
       const q = { x: e.clientX - r.left, y: e.clientY - r.top };
-      this.#view = zoomAt(this.#view, Math.exp(-e.deltaY * 0.0125), q, { x: r.width / 2, y: r.height / 2 }, this.#size);
+      this.#view = zoomAt(this.#view, Math.exp(-e.deltaY * 0.0125), q, { x: r.width / 2, y: r.height / 2 }, this.#paperPx());
     } else {
-      this.#view = panBy(this.#view, -e.deltaX, -e.deltaY, this.#size);
+      this.#view = panBy(this.#view, -e.deltaX, -e.deltaY, this.#paperPx());
     }
     this.#applyView(true);
   };
@@ -478,9 +535,9 @@ export class CanvasView {
     if (actions.length === 0) return;
     const r = this.el.getBoundingClientRect();
     for (const a of actions) {
-      if (a.kind === 'pan') this.#view = panBy(this.#view, a.dx, a.dy, this.#size);
+      if (a.kind === 'pan') this.#view = panBy(this.#view, a.dx, a.dy, this.#paperPx());
       else if (a.kind === 'zoom') {
-        this.#view = zoomAt(this.#view, a.factor, { x: a.cx - r.left, y: a.cy - r.top }, { x: r.width / 2, y: r.height / 2 }, this.#size);
+        this.#view = zoomAt(this.#view, a.factor, { x: a.cx - r.left, y: a.cy - r.top }, { x: r.width / 2, y: r.height / 2 }, this.#paperPx());
       } else this.#ctrl.undo();
     }
     this.#applyView(true);

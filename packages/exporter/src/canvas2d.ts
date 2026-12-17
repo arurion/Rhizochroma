@@ -1,5 +1,6 @@
 import type { PathCommand } from '@rhizochroma/core';
 import type { Stroke } from '@rhizochroma/format';
+import { EM_FRAME, type Frame } from './frame';
 import { safeColor, strokeOutline } from './svg';
 
 /** CanvasRenderingContext2D と Path2D の共通部分。DOM に依存せずテストできる。 */
@@ -69,6 +70,9 @@ export function computeBufferSize(cssSize: number, dpr: number, limits: BufferLi
   return Math.max(1, Math.floor(side));
 }
 
+/** バッファの一辺の最大 [px] (横長の紙でも、モバイルのキャンバスの上限を超えないように) */
+export const MAX_BUFFER_SIDE = 8192;
+
 export interface RenderStyle {
   fill?: string;
   /** ホバー選択ストロークの輪郭ハイライト色 */
@@ -80,28 +84,58 @@ export interface RenderStyle {
  * 描画中バッファ (Preview) と確定バッファ (Committed) の 2 層キャンバス (SPEC §4-1)。
  * - 描画中は preview 層だけを毎フレーム再描画し、確定層は触らない (高フレームレート)。
  * - 確定層は、ストローク一覧が変わったとき・ホバーが変わったときだけ再描画する。
- * - EM スクエア (0..1000, y 下向き) をそのままバッファへ拡大して描く。
+ * - 紙の範囲 (frame: EM 座標、y 下向き。既定は EM スクエア 0..1000) をバッファへ拡大して描く。大きなグリフでは、
+ *   frame が横に伸び、上下左右に余白を持つ (枠の外 y < 0 や y > 1000 も描ける)。縦の基準 (1000 EM) は変わらない。
  */
 export class LayeredCanvas {
   readonly #preview: CanvasLike;
   readonly #committed: CanvasLike;
   #side = 0;
+  #scale = 0;
+  #frame: Frame = { ...EM_FRAME };
 
   constructor(preview: CanvasLike, committed: CanvasLike) {
     this.#preview = preview;
     this.#committed = committed;
   }
 
+  /** EM スクエア (1000 EM) 1 辺ぶんのバッファの長さ [px]。frame が広いと、実際のバッファの一辺はこれより大きい。 */
   get bufferSize(): number {
     return this.#side;
   }
 
-  /** バッファを再設定する (リサイズ・DPR 変化時)。再設定後は再描画が必要。 */
-  resize(cssSize: number, dpr: number, limits?: BufferLimits): number {
-    this.#side = computeBufferSize(cssSize, dpr, limits);
+  /** バッファの倍率 [px / EM] */
+  get scale(): number {
+    return this.#scale;
+  }
+
+  /**
+   * バッファを再設定する (リサイズ・DPR 変化時)。再設定後は再描画が必要。
+   * `cssSize` は EM 1000 あたりの CSS px。`frame` を渡すと、その範囲の縦横比のバッファにする。
+   * 大きすぎるとき (横長の紙を拡大したときなど) は、一辺 MAX_BUFFER_SIDE・面積 maxArea に収まるよう倍率を落とす。
+   * 戻り値は、EM スクエア 1 辺ぶんのバッファの長さ (`bufferSize`)。
+   */
+  resize(cssSize: number, dpr: number, limits?: BufferLimits, frame: Frame = EM_FRAME): number {
+    const side = computeBufferSize(cssSize, dpr, limits);
+    let scale = side / 1000;
+    this.#frame = { ...frame };
+    const isSquare = frame.x === 0 && frame.y === 0 && frame.w === 1000 && frame.h === 1000;
+    let bw = side;
+    let bh = side;
+    if (!isSquare) {
+      const maxArea = limits?.maxArea ?? 8_388_608;
+      const w0 = frame.w * scale;
+      const h0 = frame.h * scale;
+      const f = Math.min(1, Math.sqrt(maxArea / Math.max(w0 * h0, 1)), MAX_BUFFER_SIDE / Math.max(w0, 1), MAX_BUFFER_SIDE / Math.max(h0, 1));
+      scale *= f;
+      bw = Math.max(1, Math.floor(frame.w * scale));
+      bh = Math.max(1, Math.floor(frame.h * scale));
+    }
+    this.#scale = scale;
+    this.#side = Math.max(1, Math.floor(scale * 1000));
     for (const c of [this.#preview, this.#committed]) {
-      c.width = this.#side;
-      c.height = this.#side;
+      c.width = bw;
+      c.height = bh;
     }
     return this.#side;
   }
@@ -110,7 +144,7 @@ export class LayeredCanvas {
   renderCommitted(strokes: readonly Stroke[], hoverId?: number | null, style: RenderStyle = {}): void {
     const ctx = this.#prepare(this.#committed);
     if (!ctx) return;
-    const scale = this.#side / 1000;
+    const scale = this.#scale;
     for (const s of strokes) {
       if (!s.visible) continue;
       ctx.beginPath();
@@ -124,7 +158,7 @@ export class LayeredCanvas {
         ctx.beginPath();
         tracePath(ctx, strokeOutline(hit), scale);
         ctx.strokeStyle = style.highlight ?? '#409cff';
-        ctx.lineWidth = (style.highlightWidth ?? 2) * (this.#side / 1000) * 2;
+        ctx.lineWidth = (style.highlightWidth ?? 2) * this.#scale * 2;
         ctx.lineJoin = 'round';
         ctx.stroke();
       }
@@ -136,7 +170,7 @@ export class LayeredCanvas {
     const ctx = this.#prepare(this.#preview);
     if (!ctx || !outline) return;
     ctx.beginPath();
-    tracePath(ctx, outline, this.#side / 1000);
+    tracePath(ctx, outline, this.#scale);
     ctx.fillStyle = style.fill ?? '#000000';
     ctx.fill();
   }
@@ -151,6 +185,8 @@ export class LayeredCanvas {
     if (!ctx) return null;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
+    // frame の左上 (EM) がバッファの左上になるよう、平行移動する (既定の EM スクエアでは単位行列のまま)
+    if (this.#frame.x !== 0 || this.#frame.y !== 0) ctx.setTransform(1, 0, 0, 1, -this.#frame.x * this.#scale, -this.#frame.y * this.#scale);
     return ctx;
   }
 }

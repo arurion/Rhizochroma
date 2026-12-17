@@ -17,6 +17,8 @@ export interface Prefs {
   /** 太字・細字の案を作るときの幅の変化量 [px] (0.5〜20) */
   weightStep: number;
   /** 書き出し時のグリッドフィッティング (ヒンティング)。手書きの造形を優先して既定はオフ (SPEC §3.3-C) */
+  /** 枠の外 (EM スクエアの外) にも描ける広い紙にする (SPEC §3.3 大きなグリフ)。送り幅が 1000 を超える文字・枠の外にはみ出した線がある文字では、設定にかかわらず自動で広がる */
+  bleed: boolean;
   hinting: boolean;
   /** ヒンティングの仮想グリッドの ppem (HINT_PPEM_CHOICES のいずれか) */
   hintingPpem: number;
@@ -33,6 +35,7 @@ export const DEFAULT_PREFS: Readonly<Prefs> = {
   leftCollapsed: false,
   rightCollapsed: false,
   weightStep: 3,
+  bleed: false,
   hinting: false,
   hintingPpem: DEFAULT_HINT_PPEM,
 };
