@@ -12,7 +12,7 @@
 
 Rhizochroma は、**手書きフォント制作**を主軸に、イラストの線画にも使える、**非破壊・速度連動型のベクター輪郭エンジン**と Web スタジオです。
 
-- **閉じたベクター輪郭が第一級出力**: ピクセルの塗り重ねではなく、常に一周閉じたパス(`M … Z`)を生成します。`.otf` / `.ttf` と SVG への出力に必須の形です。
+- **閉じたベクター輪郭が第一級出力**: ピクセルの塗り重ねではなく、常に一周閉じたパス(`M … Z`)を生成します。OpenType (`.otf`、CFF アウトライン) と SVG への出力に必須の形です。TrueType (`.ttf`) への書き出しは未対応です。
 - **採用候補 (Variants) とゴミ箱**: 1 つの文字に複数の描画案を持ち、採用中の案だけを書き出します。削除は「ゴミ箱 → 警告つき完全削除」の 2 段階で、`.notdef` は削除できません。Undo/Redo は文字・案ごとに独立し、保存済みの画は再読み込み後も 1 画ずつ取り消せます。
 - **複数プロジェクト**: ファイルを経由せず、ブラウザ内 (IndexedDB) に複数のプロジェクトを保存し、アプリ内で切り替え・複製・名前変更・削除ができます。
 - **非破壊・書き順保持**: すべてのストロークを「書いた順の配列」+「生の入力座標列 (`rawPoints`)」+「適用設定 (`options`)」で保持します。過去の任意の1画だけの削除、順序変更、太さや手ブレ補正の後付け再計算ができます。
@@ -47,8 +47,9 @@ apps/studio        Vite + TypeScript の Web スタジオ (Tinted Glass UI)
 | 1 | モノレポ土台 + `core`: 入力フィルタ / ダイナミクス / Catmull-Rom 共線ガード / 閉パス輪郭 | 完了 |
 | 2 | `core` の確定調整 (実機の描き心地反映、px 基準) + `format`: Unicode / スキーマ / 書き順保持ストア / 位置復元 Undo / ペンプリセット保存 | 完了 |
 | 3 | `core/fitting` (Schneider) + `exporter` (SVG, Canvas2D, OpenType・非BMP の cmap format 12) | 完了 |
-| 4 | `studio`: Tinted Glass 方針の UI + GitHub Pages 公開 | 実装済み (PR) |
-| 5 | 拡張 (`sketchEdit` / `weightMorph` / `hinting`) | 未着手 |
+| 4 | `studio`: Tinted Glass 方針の UI + GitHub Pages 公開 (複数プロジェクト・案・ゴミ箱・Undo/Redo・自動保存) | 完了 |
+| 5 | 拡張: `weightMorph` (太字/細字の案) / `hinting` (既定オフ) / `sketchEdit` (部分修正) / パスの平行移動・中心線の頂点移動。`webglLoopBlinn` は見送り | 完了 |
+| 6 | OpenType 拡張: 合字 (`liga`、ZWJ を含む絵文字列も) / 異体字 (IVS・SVS、cmap Format 14) / 送り幅・試し打ち / フォント設定 (名前・メタデータ・ウェイト) / 大きなグリフ (﷽ など) | 完了 |
 
 作業の引き継ぎ情報は [`docs/HANDOFF.md`](./docs/HANDOFF.md) にあります。
 
@@ -71,7 +72,7 @@ npm run dev     # スタジオを開発サーバーで起動
 npm run build   # 本番ビルド (apps/studio/dist)
 ```
 
-テストと型チェックは GitHub Actions (`.github/workflows/ci.yml`) でも毎回走ります。**手元に PC がなくても、PR のチェック結果で動作を確認できます。** スタジオ UI(Step 4)は、スマートフォン/タブレットの実機で試せるよう、GitHub Pages へのプレビュー公開を予定しています。
+テストと型チェックは GitHub Actions (`.github/workflows/ci.yml`) でも毎回走ります。**手元に PC がなくても、PR のチェック結果で動作を確認できます。** スタジオは `main` へのマージのたびに GitHub Pages (https://arurion.github.io/Rhizochroma/) へ公開されるので、スマートフォン/タブレットの実機でそのまま試せます。引き継ぎと現在の状態は `docs/HANDOFF.md`、仕様は `SPEC.md` を参照してください。
 
 ## ライセンス
 
