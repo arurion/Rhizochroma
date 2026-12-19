@@ -4,6 +4,7 @@ export * from './presets';
 export * from './presetStorage';
 export * from './schema';
 export * from './store';
+export * from './history';
 export * from './serializer';
 export * from './trash';
 export * from './idb';

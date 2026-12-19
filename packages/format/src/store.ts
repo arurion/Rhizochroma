@@ -1,5 +1,6 @@
 import { buildStrokeOutline, sanitizeStrokeOptions, type PathCommand, type RawPoint, type StrokeOptions } from '@rhizochroma/core';
 import { sanitizeFontSettings, type FontSettings } from './fontSettings';
+import type { HistoryAction as Action, HistoryEntry, HistoryStacks as History, RebuildState } from './history';
 import { activeVariant, createCanvasForCodePoint, createLigatureCanvas, createVariationCanvas, type Canvas, type LigatureRule, type Project, type Stroke, type Variant } from './schema';
 import { insertAt, removeAt, updateOptionsById } from './strokeList';
 import { popLast, purgeGlyph as purgeGlyphList, restoreVariant as restoreVariantBox, softDeleteOne, softDeleteVariantSafe } from './trash';
@@ -16,26 +17,6 @@ export interface StrokeInput {
   /** EM 論理座標の生入力列 (1 点以上) */
   rawPoints: readonly RawPoint[];
   color?: string;
-}
-
-interface RebuildState {
-  preset: string;
-  options: StrokeOptions;
-  /** 生入力点 (部分修正・平行移動・頂点移動で変わる)。変えない更新でも同じ参照を持つ */
-  rawPoints: RawPoint[];
-  cachedOutline: PathCommand[];
-}
-
-type Action =
-  | { kind: 'add'; key: string; vid: number; index: number; stroke: Stroke }
-  | { kind: 'delete'; key: string; vid: number; index: number; stroke: Stroke }
-  | { kind: 'update'; key: string; vid: number; id: number; before: RebuildState; after: RebuildState }
-  | { kind: 'move'; key: string; vid: number; id: number; from: number; to: number }
-  | { kind: 'visible'; key: string; vid: number; id: number; before: boolean; after: boolean };
-
-interface History {
-  undo: Action[];
-  redo: Action[];
 }
 
 export interface StoreOptions {
@@ -512,18 +493,51 @@ export class ProjectStore {
     return true;
   }
 
+  // ---- 履歴の永続化 (history.ts) ----
+
+  /**
+   * いまの Undo / Redo 履歴を、保存用に取り出す (複製ではなく参照を含む。直列化して使う)。
+   * **最後に触った順** (先頭が最も古い)。空の履歴と、すでに存在しない文字・案 (完全削除したもの) の履歴は含めない。
+   */
+  exportHistory(): HistoryEntry[] {
+    const out: HistoryEntry[] = [];
+    for (const [hk, h] of this.#hist) {
+      if (h.undo.length === 0 && h.redo.length === 0) continue;
+      const i = hk.lastIndexOf('#');
+      const key = hk.slice(0, i);
+      const vid = Number(hk.slice(i + 1));
+      const canvas = this.#project.canvases[key];
+      if (!canvas || !canvas.variants.some((v) => v.id === vid)) continue;
+      out.push({ key, vid, undo: [...h.undo], redo: [...h.redo] });
+    }
+    return out;
+  }
+
+  /**
+   * 保存しておいた履歴で、いまの履歴を置き換える (起動時の復元用。通知はしない)。
+   * 呼び出し側が `parseHistory` で、いまのプロジェクトと整合することを確かめたものだけを渡すこと。
+   * 渡した順 (古い→新しい) をそのまま「最後に触った順」にする。各スタックは `maxHistory` 件に収める。
+   */
+  importHistory(entries: readonly HistoryEntry[]): void {
+    this.#hist.clear();
+    for (const e of entries) {
+      if (!this.#project.canvases[e.key]?.variants.some((v) => v.id === e.vid)) continue;
+      this.#hist.set(this.#hk(e.key, e.vid), { undo: e.undo.slice(-this.#maxHistory), redo: e.redo.slice(-this.#maxHistory) });
+    }
+  }
+
   // ---- internals ----
 
   #hk(key: string, vid: number): string {
     return `${key}#${vid}`;
   }
+  /** 履歴を取り出す。触れたものは Map の末尾へ移し、「最後に触った順」を保つ (保存するとき、古い文字から先に捨てるため)。 */
   #h(key: string, vid: number): History {
     const k = this.#hk(key, vid);
     let h = this.#hist.get(k);
-    if (!h) {
-      h = { undo: [], redo: [] };
-      this.#hist.set(k, h);
-    }
+    if (h) this.#hist.delete(k);
+    else h = { undo: [], redo: [] };
+    this.#hist.set(k, h);
     return h;
   }
 

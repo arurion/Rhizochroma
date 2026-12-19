@@ -54,10 +54,12 @@ import {
   parseGlyphInput,
   scalarsToString,
   parseLigaKey,
+  parseHistory,
   parseProject,
   presetToStrokeOptions,
   savePresetAs,
   savePresetLibrary,
+  serializeHistory,
   serializeProject,
   uniqueScalars,
   type AutosaveBackend,
@@ -164,10 +166,17 @@ export class StudioController {
         load: () => wb.loadProject(this.#ws!.activeId),
         save: async (text) => {
           const id = this.#ws!.activeId;
+          // 履歴は本文 (text) と同じ時点のものを取り出す (await の前。履歴は本文のハッシュで対応を確かめる)
+          const historyText = serializeHistory(this.#store.exportHistory(), text);
           this.#saveState = 'saving';
           this.#emit('save');
           try {
             await wb.saveProject(id, text);
+            try {
+              await wb.saveHistory(id, historyText);
+            } catch {
+              /* 履歴は付随データ。保存できなくても本文の保存は成功として扱う (次回起動時は履歴なしのフォールバック Undo) */
+            }
             this.#savedAt = this.#now();
             this.#ws = touchProject(this.#ws!, id, this.#savedAt);
             await wb.saveIndex(this.#ws);
@@ -892,8 +901,22 @@ export class StudioController {
     // 索引の名前を正とする (名前変更はフォントのファミリー名にも反映される)
     const project: Project = { ...base, metadata: { ...base.metadata, title: meta.name } };
     const ok = parsed !== null && parsed.ok;
-    this.#replaceStore(new ProjectStore(project, { now: this.#now }), !ok);
+    const store = new ProjectStore(project, { now: this.#now });
+    if (ok && text) await this.#restoreHistory(store, id, text, base);
+    this.#replaceStore(store, !ok);
     if (ok) this.#saveState = 'saved';
+  }
+
+  /** 保存してあった Undo/Redo 履歴を、本文 (text) と対応が確かめられたときだけ、ストアへ戻す。 */
+  async #restoreHistory(store: ProjectStore, id: number, text: string, project: Project): Promise<void> {
+    try {
+      const saved = await this.#deps.workspace!.loadHistory(id);
+      if (!saved) return;
+      const entries = parseHistory(saved, text, project);
+      if (entries) store.importHistory(entries);
+    } catch {
+      /* 読めない履歴は使わない (保存済みの画を取り消せるフォールバック Undo が働く) */
+    }
   }
 
   async #persistIndex(): Promise<void> {

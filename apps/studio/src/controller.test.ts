@@ -1268,3 +1268,141 @@ describe('StudioController: ゼロ幅の文字 (ZWJ) を含む合字', () => {
     expect(c.trialText('U+1F468 U+200D U+1F469').items.map((x) => x.kind)).toEqual(['ligature']);
   });
 });
+
+describe('StudioController: Undo/Redo 履歴の永続化 (再起動しても履歴で戻せる)', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  /** 「あ」に 2 画描き、1 画目を平行移動する (履歴の先頭は「更新」。フォールバック Undo なら 2 画目が消えてしまう) */
+  async function drawAndMove(ws: MemoryWorkspaceBackend) {
+    const { c } = make({ workspace: ws });
+    await c.init();
+    c.addGlyphs('あ');
+    const a = c.commitStroke(raw(8, 300), 360)!;
+    c.commitStroke(raw(8, 600), 360);
+    c.translateStroke(a.id, 50, 0);
+    await c.flush();
+    return { c, a, movedX: c.currentStrokes[0]!.rawPoints[0]!.x };
+  }
+  async function reopen(ws: MemoryWorkspaceBackend) {
+    const { c } = make({ workspace: ws });
+    await c.init();
+    return c;
+  }
+
+  it('再起動後の Undo は、保存前の最後の操作 (平行移動) だけを取り消す。フォールバックのように最後の 1 画を消さない', async () => {
+    const ws = new MemoryWorkspaceBackend();
+    const { a, movedX } = await drawAndMove(ws);
+    expect(ws.histories.has(1)).toBe(true);
+    const c2 = await reopen(ws);
+    expect(c2.canUndo).toBe(true);
+    expect(c2.currentStrokes).toHaveLength(2);
+    expect(c2.undo()).toBe(true);
+    expect(c2.currentStrokes).toHaveLength(2); // 2 画目は残る
+    expect(c2.currentStrokes[0]!.id).toBe(a.id);
+    expect(c2.currentStrokes[0]!.rawPoints[0]!.x).toBe(movedX - 50);
+  });
+
+  it('Undo したあとで保存して再起動しても、Redo で戻せる', async () => {
+    const ws = new MemoryWorkspaceBackend();
+    const { c, movedX } = await drawAndMove(ws);
+    expect(c.undo()).toBe(true);
+    await c.flush();
+    const c2 = await reopen(ws);
+    expect(c2.canRedo).toBe(true);
+    expect(c2.currentStrokes[0]!.rawPoints[0]!.x).toBe(movedX - 50);
+    expect(c2.redo()).toBe(true);
+    expect(c2.currentStrokes[0]!.rawPoints[0]!.x).toBe(movedX);
+    expect(c2.canRedo).toBe(false);
+  });
+
+  it('保存した本文と食い違う履歴は使わない (本文だけが新しい・別の端末で書き換えた、など)。フォールバック Undo に戻る', async () => {
+    const ws = new MemoryWorkspaceBackend();
+    await drawAndMove(ws);
+    ws.texts.set(1, ws.texts.get(1)! + '\n'); // 本文の内容 (文字列) が変わった
+    const c2 = await reopen(ws);
+    expect(c2.currentStrokes).toHaveLength(2);
+    expect(c2.canUndo).toBe(true);
+    expect(c2.undo()).toBe(true);
+    expect(c2.currentStrokes).toHaveLength(1); // 履歴は無く、最後の 1 画が取り消された (従来のフォールバック)
+  });
+
+  it('壊れた履歴レコードがあっても、本文は普通に開ける', async () => {
+    const ws = new MemoryWorkspaceBackend();
+    await drawAndMove(ws);
+    ws.histories.set(1, '{oops');
+    const c2 = await reopen(ws);
+    expect(c2.currentStrokes).toHaveLength(2);
+    expect(c2.undo()).toBe(true);
+    expect(c2.currentStrokes).toHaveLength(1);
+  });
+
+  it('履歴の読み込みが失敗しても (例外)、本文は開ける', async () => {
+    const ws = new MemoryWorkspaceBackend();
+    await drawAndMove(ws);
+    class Broken extends MemoryWorkspaceBackend {
+      override loadHistory(): Promise<string | null> {
+        return Promise.reject(new Error('read error'));
+      }
+    }
+    const broken = new Broken();
+    broken.index = ws.index;
+    ws.texts.forEach((t, id) => broken.texts.set(id, t));
+    const c2 = await reopen(broken);
+    expect(c2.currentStrokes).toHaveLength(2);
+    expect(c2.saveState).toBe('saved');
+  });
+
+  it('履歴の保存だけが失敗しても、本文の保存は成功として扱う (保存状態は error にならない)', async () => {
+    class NoHistory extends MemoryWorkspaceBackend {
+      override saveHistory(): Promise<void> {
+        return Promise.reject(new Error('quota'));
+      }
+    }
+    const ws = new NoHistory();
+    const { c } = make({ workspace: ws });
+    await c.init();
+    c.addGlyphs('あ');
+    c.commitStroke(raw(), 360);
+    await c.flush();
+    expect(c.saveState).toBe('saved');
+    expect(ws.texts.get(1)).toContain('"U+3042"');
+    expect(ws.histories.size).toBe(0);
+  });
+
+  it('プロジェクトごとに別の履歴を持ち、切り替えて戻っても履歴で戻せる。プロジェクトを削除すると履歴も消える', async () => {
+    const ws = new MemoryWorkspaceBackend();
+    const { c, movedX } = await drawAndMove(ws);
+    await c.createProject('下書き');
+    c.addGlyphs('い');
+    c.commitStroke(raw(), 360);
+    await c.flush();
+    expect(ws.histories.has(1)).toBe(true);
+    expect(ws.histories.has(2)).toBe(true);
+    expect(ws.histories.get(1)).not.toBe(ws.histories.get(2));
+    await c.switchProject(1);
+    expect(c.canUndo).toBe(true);
+    expect(c.undo()).toBe(true);
+    expect(c.currentStrokes).toHaveLength(2);
+    expect(c.currentStrokes[0]!.rawPoints[0]!.x).toBe(movedX - 50);
+    expect(await c.deleteProject(2)).toBe(true);
+    expect(ws.histories.has(2)).toBe(false);
+    expect(ws.histories.has(1)).toBe(true);
+  });
+
+  it('履歴が空になったら、古い履歴レコードは消す (読み込んだ直後の何も操作していない状態を、そのまま保存し直さない)', async () => {
+    const ws = new MemoryWorkspaceBackend();
+    const { c } = make({ workspace: ws });
+    await c.init();
+    c.addGlyphs('あ');
+    await c.flush();
+    expect(ws.histories.has(1)).toBe(false); // 文字を足しただけ (ストロークの操作なし)
+    c.commitStroke(raw(), 360);
+    await c.flush();
+    expect(ws.histories.has(1)).toBe(true);
+    c.trashGlyph('U+3042');
+    c.purgeGlyph('U+3042'); // 完全削除した文字の履歴は、保存側で取り出さない
+    await c.flush();
+    expect(ws.histories.has(1)).toBe(false);
+  });
+});

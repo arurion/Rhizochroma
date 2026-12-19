@@ -99,3 +99,66 @@ describe('IndexedDB (fake-indexeddb): version 1 → 2 の移行', () => {
     expect(ws!.projects[0]!.name).toBe('X');
   });
 });
+
+describe('Undo/Redo 履歴の保存レコード', () => {
+  it('Memory: 本文とは独立に保存・読み出しでき、null で消え、プロジェクトを消すと一緒に消える', async () => {
+    const b = new MemoryWorkspaceBackend();
+    expect(await b.loadHistory(1)).toBeNull();
+    await b.saveProject(1, 'p');
+    await b.saveHistory(1, '{"h":1}');
+    expect(await b.loadHistory(1)).toBe('{"h":1}');
+    expect(b.saves).toBe(1); // 履歴の保存は本文の保存回数に数えない
+    await b.saveHistory(1, null);
+    expect(await b.loadHistory(1)).toBeNull();
+    await b.saveHistory(1, '{"h":2}');
+    await b.deleteProject(1);
+    expect(await b.loadHistory(1)).toBeNull();
+  });
+
+  it('IndexedDB: 保存・上書き・null で削除・プロジェクト削除で連動削除。別プロジェクトと索引には影響しない', async () => {
+    const name = freshName();
+    const b = createIndexedDbWorkspaceBackend(name);
+    const ws = addProject(createWorkspace(1, '清書'), '下書き', 2).ws;
+    await b.saveIndex(ws);
+    await b.saveProject(1, 'p1');
+    await b.saveProject(2, 'p2');
+    expect(await b.loadHistory(1)).toBeNull();
+    await b.saveHistory(1, 'h1');
+    await b.saveHistory(2, 'h2');
+    await b.saveHistory(1, 'h1b');
+    expect(await b.loadHistory(1)).toBe('h1b');
+    expect(await b.loadHistory(2)).toBe('h2');
+    expect(await b.loadIndex()).toEqual(ws); // `workspace` ストアに同居しても、索引は壊れない
+    await b.saveHistory(1, null);
+    expect(await b.loadHistory(1)).toBeNull();
+    expect(await b.loadHistory(2)).toBe('h2');
+    await b.deleteProject(2);
+    expect(await b.loadProject(2)).toBeNull();
+    expect(await b.loadHistory(2)).toBeNull();
+    expect(await b.loadProject(1)).toBe('p1');
+    expect(await b.loadIndex()).toEqual(ws);
+  });
+
+  it('IndexedDB: DB のバージョンは上げない (version 2 のまま。履歴のために古いタブの upgrade を止めない)', async () => {
+    expect(DB_VERSION).toBe(2);
+    const name = freshName();
+    await createIndexedDbWorkspaceBackend(name).saveHistory(1, 'x');
+    const db = await openRhizoDb(name);
+    expect(db.version).toBe(2);
+    expect(Array.from(db.objectStoreNames).sort()).toEqual([STORE_KV, STORE_PROJECTS, STORE_WORKSPACE].sort());
+    db.close();
+  });
+
+  it('IndexedDB: 文字列でない値が入っていても例外にせず null として扱う', async () => {
+    const name = freshName();
+    const db = await openRhizoDb(name);
+    await new Promise<void>((res, rej) => {
+      const tx = db.transaction(STORE_WORKSPACE, 'readwrite');
+      tx.objectStore(STORE_WORKSPACE).put({ not: 'a string' }, 'history:7');
+      tx.oncomplete = () => res();
+      tx.onerror = () => rej(tx.error);
+    });
+    db.close();
+    expect(await createIndexedDbWorkspaceBackend(name).loadHistory(7)).toBeNull();
+  });
+});
