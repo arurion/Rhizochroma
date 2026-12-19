@@ -63,6 +63,31 @@ export function zoomAt(
   );
 }
 
+/** 紙の範囲 (EM)。exporter の `Frame` と同じ形 (view.ts は exporter に依存しない) */
+export interface FrameRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/**
+ * 紙の範囲 (frame) が `prev` から `next` に変わっても、画面上の同じ位置に同じ EM 座標が映り続けるよう、パンを補正する。
+ *
+ * 紙は常にステージの中心に置かれ (CSS の `place-content: center`)、紙の中心 (frame の中心) を基準に拡大縮小する。
+ * 画面上の EM 座標 p の位置は `ステージ中心 + pan + k · (p − frame の中心)` (k = zoom · size / 1000)。
+ * frame の中心が (next − prev) だけ動くと、同じ p を同じ位置に保つには pan を `k · (next の中心 − prev の中心)` だけずらせばよい。
+ * 倍率は変えない (送り幅を広げただけで、見ていた場所が急に小さくなって見失わないように)。クランプはしない (呼び出し側で行う)。
+ *
+ * @param size 紙の縦の大きさ [CSS px] (EM 1000 に相当。frame の大きさに依らない)
+ */
+export function keepFramePosition(v: ViewState, size: number, prev: FrameRect, next: FrameRect): ViewState {
+  const k = (v.zoom * size) / 1000;
+  const dx = next.x + next.w / 2 - (prev.x + prev.w / 2);
+  const dy = next.y + next.h / 2 - (prev.y + prev.h / 2);
+  return { ...v, panX: v.panX + k * dx, panY: v.panY + k * dy };
+}
+
 export function viewTransformCss(v: ViewState): string {
   return `translate(${v.panX}px, ${v.panY}px) scale(${v.zoom})`;
 }

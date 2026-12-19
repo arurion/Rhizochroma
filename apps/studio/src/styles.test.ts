@@ -99,3 +99,24 @@ describe('styles.css: .glyph-char (1 文字用の欄) の崩れ止め', () => {
     expect(body).toMatch(/max-width:\s*\d+%/);
   });
 });
+
+describe('styles.css: 紙はステージの中心に置く (ステージより大きい紙でも行方不明にならない)', () => {
+  it('.stage は place-content: center を持つ。place-items だけだと、広い紙でトラックが紙の幅まで広がって左端基準になり、紙が画面の右外へ逃げる', () => {
+    const body = rule('.stage');
+    expect(body).toMatch(/display:\s*grid/);
+    expect(body).toMatch(/place-items:\s*center/);
+    expect(body).toMatch(/place-content:\s*center/); // 送り幅を広げたときの「紙が見つからない」不具合の直し方 (実ブラウザで確認済み)
+    expect(body).toMatch(/overflow:\s*hidden/); // はみ出した分は切る (スクロールさせない)
+  });
+
+  it('.paper は紙の中心を基準に拡大縮小し、位置を margin・left/top・個別の translate でずらさない (中心はステージの中心のまま)', () => {
+    const body = rule('.paper');
+    expect(body).toMatch(/transform-origin:\s*50%\s+50%/);
+    expect(body).not.toMatch(/(?:^|[;\s])(?:margin[\w-]*|left|top|right|bottom|inset[\w-]*|translate)\s*:/);
+    expect(body).not.toMatch(/position:\s*absolute/);
+  });
+
+  it('.fit-btn などステージ内の重ねる部品は絶対配置 (グリッドの項目にならず、紙の配置に影響しない)', () => {
+    expect(rule('.fit-btn')).toMatch(/position:\s*absolute/);
+  });
+});

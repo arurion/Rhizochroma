@@ -6,7 +6,7 @@ import { clear, h } from './dom';
 import { TouchNavigator, type NavAction } from './gestures';
 import { guideShapes, xrayGeometry } from './guides';
 import { icon } from './icons';
-import { INITIAL_VIEW, clampView, fitZoomFor, panBy, viewTransformCss, zoomAt, type PaperSize, type ViewState } from './view';
+import { INITIAL_VIEW, clampView, fitZoomFor, keepFramePosition, panBy, viewTransformCss, zoomAt, type PaperSize, type ViewState } from './view';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const svgEl = (tag: string, attrs: Record<string, string | number>): SVGElement => {
@@ -172,18 +172,18 @@ export class CanvasView {
     for (const svg of [this.#guides, this.#xray, this.#edit]) svg.setAttribute('viewBox', vb);
   }
   /**
-   * 紙の範囲が変わったら (送り幅・はみ出した線・設定・文字の切り替え) 反映する。変わったら true。
-   * 表示が fit (初期位置) のとき、または `forceFit` のときは、新しい紙全体が収まるよう fit し直す
-   * (ズーム中に線を足しただけで、見ている位置が飛ばないように、それ以外は位置を保つ)。
+   * 紙の範囲が変わったら (送り幅・はみ出した線・「枠の外にも描く」・文字の切り替え) 反映する。変わったら true。
+   * `forceFit` (文字・プロジェクトの切り替え) のときだけ、新しい紙全体が収まるよう fit し直す。
+   * それ以外 (送り幅・余白・はみ出した線の変更) は、**倍率を変えず、画面に映っていた場所が同じ位置に留まる**よう
+   * パンを補正する。勝手に縮小して見ていた場所を見失わないように。全体を見たいときは「表示位置を戻す」(fit ボタン)。
    */
   #syncFrame(forceFit: boolean): boolean {
     const next = this.#computeFrame();
-    const f = this.#frame;
-    if (next.x === f.x && next.y === f.y && next.w === f.w && next.h === f.h) return false;
-    const atFit = this.#isFit();
+    const prev = this.#frame;
+    if (next.x === prev.x && next.y === prev.y && next.w === prev.w && next.h === prev.h) return false;
     this.#frame = next;
     this.#applyFrameAttrs();
-    this.#view = forceFit || atFit ? this.#fitView() : clampView(this.#view, this.#paperPx());
+    this.#view = forceFit ? this.#fitView() : clampView(keepFramePosition(this.#view, this.#size, prev, next), this.#paperPx());
     this.#applyView(false);
     this.#rebuffer();
     return true;
@@ -192,7 +192,7 @@ export class CanvasView {
   /** コントローラの通知を受けて再描画する。 */
   onController(reason: string): void {
     if (reason === 'glyph' || reason === 'project' || reason === 'hover' || reason === 'prefs' || reason === 'pathedit' || reason === 'selection' || reason.startsWith('store:')) {
-      this.#syncFrame(reason === 'glyph' || reason === 'project' || reason === 'prefs');
+      this.#syncFrame(reason === 'glyph' || reason === 'project');
       if (reason === 'glyph' || reason === 'project') this.stopAnimation();
       if (this.#editDrag && this.#ctrl.pathEditTargetId !== this.#editDrag.id) this.#cancelEditDrag();
       if (this.#ctrl.pathEditTargetId === null) this.#selNode = null;

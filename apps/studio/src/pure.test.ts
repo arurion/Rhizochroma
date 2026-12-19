@@ -206,7 +206,7 @@ describe('prefs', () => {
   });
 });
 
-import { fitZoomFor } from './view';
+import { fitZoomFor, keepFramePosition, type FrameRect, type ViewState } from './view';
 
 describe('view: 大きなグリフの紙 (横長) への対応', () => {
   it('MIN_ZOOM は横長の紙全体を収められる小ささ (送り幅 8000 の紙も、狭い画面に収まる)', () => {
@@ -230,5 +230,81 @@ describe('view: 大きなグリフの紙 (横長) への対応', () => {
     expect(clampView({ zoom: 0.5, panX: -9999, panY: -9999 }, { w: 2000, h: 400 })).toEqual({ zoom: 0.5, panX: -500, panY: -100 });
     expect(panBy({ zoom: 1, panX: 0, panY: 0 }, 5000, 5000, { w: 2000, h: 400 })).toEqual({ zoom: 1, panX: 1000, panY: 200 });
     expect(zoomAt({ zoom: 1, panX: 0, panY: 0 }, 0.001, { x: 0, y: 0 }, { x: 0, y: 0 }, { w: 2000, h: 400 }).zoom).toBe(MIN_ZOOM);
+  });
+});
+
+describe('view: keepFramePosition (紙の範囲が変わっても、見ていた場所を保つ)', () => {
+  /**
+   * EM 座標 em が、ステージの中心からどれだけ離れて映るか [px]。紙は常にステージの中心に置かれ、
+   * 紙の左上から (em − frame.x) · size / 1000 の位置にあり、紙の中心 (幅の半分) を基準に拡大縮小する。
+   * (keepFramePosition の「frame の中心の差」という式とは別の形で書いた、画面位置の定義。)
+   */
+  const offsetFromCenter = (v: ViewState, size: number, f: FrameRect, em: { x: number; y: number }) => ({
+    x: v.panX + v.zoom * ((em.x - f.x) * (size / 1000) - (f.w * (size / 1000)) / 2),
+    y: v.panY + v.zoom * ((em.y - f.y) * (size / 1000) - (f.h * (size / 1000)) / 2),
+  });
+  const EM: FrameRect = { x: 0, y: 0, w: 1000, h: 1000 };
+  const frames: FrameRect[] = [
+    EM,
+    { x: -250, y: -250, w: 1500, h: 1500 }, // 枠の外にも描く
+    { x: -250, y: -250, w: 3500, h: 1500 }, // 送り幅 3000
+    { x: -250, y: -250, w: 6500, h: 1500 }, // 送り幅 6000
+    { x: -900, y: -40, w: 8400, h: 1200 }, // 左へはみ出した線
+  ];
+  const views: ViewState[] = [
+    { zoom: 1, panX: 0, panY: 0 },
+    { zoom: 0.25, panX: 33, panY: -12 },
+    { zoom: 2.7, panX: -140, panY: 95 },
+    { zoom: 8, panX: 600, panY: -600 },
+  ];
+
+  it('どの frame の組み合わせ・どの表示でも、任意の EM 座標が同じ画面位置に映り、倍率は変わらない', () => {
+    const probes = [{ x: 0, y: 0 }, { x: 500, y: 500 }, { x: 123.4, y: 987.6 }, { x: 2750, y: -210 }];
+    let n = 0;
+    for (const prev of frames) {
+      for (const next of frames) {
+        for (const v of views) {
+          const size = 320;
+          const moved = keepFramePosition(v, size, prev, next);
+          expect(moved.zoom).toBe(v.zoom);
+          for (const em of probes) {
+            const a = offsetFromCenter(v, size, prev, em);
+            const b = offsetFromCenter(moved, size, next, em);
+            expect(b.x).toBeCloseTo(a.x, 6);
+            expect(b.y).toBeCloseTo(a.y, 6);
+            n++;
+          }
+        }
+      }
+    }
+    expect(n).toBe(frames.length * frames.length * views.length * probes.length);
+  });
+
+  it('frame が変わらなければ何も動かない。入力は変更しない', () => {
+    const v = { zoom: 2, panX: 10, panY: -20 };
+    expect(keepFramePosition(v, 320, EM, { ...EM })).toEqual(v);
+    const f = { ...frames[3]! };
+    keepFramePosition(v, 320, EM, f);
+    expect(v).toEqual({ zoom: 2, panX: 10, panY: -20 });
+    expect(f).toEqual(frames[3]);
+  });
+
+  it('送り幅 1000 → 6000 (frame の中心 500 → 3000): 画面中央の EM (500, 500) は中央に留まり、紙の中心が (3000 − 500) · k だけ右へ動く', () => {
+    const size = 320;
+    const v: ViewState = { zoom: 1, panX: 0, panY: 0 };
+    const next = keepFramePosition(v, size, EM, frames[3]!);
+    expect(next.panX).toBeCloseTo((3000 - 500) * (size / 1000), 9); // 800 px
+    expect(next.panY).toBe(0); // 縦の中心は動かない
+    expect(offsetFromCenter(next, size, frames[3]!, { x: 500, y: 500 })).toEqual({ x: 0, y: 0 });
+    // 拡大中は、拡大した分だけ大きくずらす
+    expect(keepFramePosition({ zoom: 3, panX: 0, panY: 0 }, size, EM, frames[3]!).panX).toBeCloseTo(3 * 800, 9);
+  });
+
+  it('クランプはしない (呼び出し側で clampView する)。clampView すれば、紙が画面から逃げない範囲に収まる', () => {
+    // すでに右へ大きくパンしている (5000px) ところへ、補正 (8 · 0.32 · 2500 = 6400px) が加わる
+    const v = keepFramePosition({ zoom: 8, panX: 5000, panY: 0 }, 320, EM, frames[3]!);
+    expect(v.panX).toBeCloseTo(11400, 6);
+    expect(v.panX).toBeGreaterThan(8 * (2080 / 2)); // 補正だけでは範囲外になりうる (紙の半径 8320px)
+    expect(clampView(v, { w: 2080, h: 480 }).panX).toBe(8 * (2080 / 2));
   });
 });
