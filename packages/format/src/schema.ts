@@ -281,6 +281,43 @@ function parseOutline(v: unknown): PathCommand[] | null {
   return out;
 }
 
+/**
+ * 1 本のストロークの検証と正規化 (プロジェクトの読み込みと、保存された Undo 履歴の読み込みで共有する)。
+ * 構造の誤りは errors、補正できるもの (壊れた cachedOutline) は warnings。errors を増やしたときは null を返す。
+ * ID の一意性はここでは調べない (呼び出し側の責務)。
+ */
+export function parseStroke(s: unknown, spath: string, errors: string[], warnings: string[]): Stroke | null {
+  if (!isObj(s)) {
+    errors.push(`${spath}: must be an object`);
+    return null;
+  }
+  if (!isNum(s.id) || !Number.isInteger(s.id) || s.id < 1) {
+    errors.push(`${spath}.id: must be a positive integer`);
+    return null;
+  }
+  const options = parseOptions(s.options, `${spath}.options`, errors);
+  const rawPoints = parseRawPoints(s.rawPoints, `${spath}.rawPoints`, errors);
+  if (!options || !rawPoints) return null;
+  const stroke: Stroke = {
+    id: s.id,
+    createdAt: isNum(s.createdAt) ? s.createdAt : 0,
+    visible: typeof s.visible === 'boolean' ? s.visible : true,
+    color: typeof s.color === 'string' ? s.color : '#000000',
+    preset: typeof s.preset === 'string' ? s.preset : options.model,
+    options,
+    rawPoints,
+  };
+  if (s.cachedOutline !== undefined) {
+    const outline = parseOutline(s.cachedOutline);
+    if (outline && (outline.length === 0 || isClosedOutline(outline))) stroke.cachedOutline = outline;
+    else warnings.push(`${spath}.cachedOutline: invalid or not closed; dropped (rebuildable from rawPoints)`);
+  }
+  return stroke;
+}
+
+/** 検証つきの小さな部品 (保存された Undo 履歴の読み込み用)。 */
+export { parseOptions as parseStrokeOptions, parseRawPoints as parseStrokeRawPoints, parseOutline as parseOutlineCommands };
+
 /** 1.x.y の比較用 (major は常に 1 なので minor, patch だけ) */
 function versionTuple(v: string): [number, number] {
   const m = /^1\.(\d+)\.(\d+)$/.exec(v);
@@ -352,24 +389,8 @@ export function validateProject(input: unknown): ValidationResult<Project> {
       }
       seenIds.add(s.id);
       maxId = Math.max(maxId, s.id);
-      const options = parseOptions(s.options, `${spath}.options`, errors);
-      const rawPoints = parseRawPoints(s.rawPoints, `${spath}.rawPoints`, errors);
-      if (!options || !rawPoints) return;
-      const stroke: Stroke = {
-        id: s.id,
-        createdAt: isNum(s.createdAt) ? s.createdAt : 0,
-        visible: typeof s.visible === 'boolean' ? s.visible : true,
-        color: typeof s.color === 'string' ? s.color : '#000000',
-        preset: typeof s.preset === 'string' ? s.preset : options.model,
-        options,
-        rawPoints,
-      };
-      if (s.cachedOutline !== undefined) {
-        const outline = parseOutline(s.cachedOutline);
-        if (outline && (outline.length === 0 || isClosedOutline(outline))) stroke.cachedOutline = outline;
-        else warnings.push(`${spath}.cachedOutline: invalid or not closed; dropped (rebuildable from rawPoints)`);
-      }
-      strokes.push(stroke);
+      const stroke = parseStroke(s, spath, errors, warnings);
+      if (stroke) strokes.push(stroke);
     });
     return strokes;
   };
