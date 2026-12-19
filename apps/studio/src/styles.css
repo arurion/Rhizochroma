@@ -304,7 +304,9 @@ select.text-input { appearance: auto; }
 /* ---- キャンバス: 静かで正確な白面 ---- */
 .stage {
   position: relative; min-width: 0; min-height: 0; overflow: hidden;
-  display: grid; place-items: center;
+  /* 紙 (.paper) がステージより大きくても、紙の中心をステージの中心に置く。place-items だけだと、グリッドのトラックが
+     紙の幅まで広がって左端から並び、はみ出した分が右へ逃げる (→ 拡大縮小の基準が画面外になり、紙が見えなくなる) */
+  display: grid; place-items: center; place-content: center;
   touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; cursor: crosshair;
 }
 .paper { position: relative; background: #fff; box-shadow: var(--shadow-1), 0 0 0 1px rgb(100 116 139 / 0.2); transform-origin: 50% 50%; touch-action: none; }

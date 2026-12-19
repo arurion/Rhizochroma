@@ -1034,18 +1034,22 @@ describe('Studio (スモーク: 実際にマウントして操作する)', () =>
       expect(paper().style.width).toBe('320px');
     });
 
-    it('fit: 広がった横長の紙全体が画面に収まる倍率になる (縮小)。通常の文字では 1。文字を切り替えると、その文字の紙に合わせ直す', async () => {
+    it('fit: 送り幅を広げただけでは縮小しない。「表示位置を戻す」で、広がった横長の紙全体が収まる倍率になる (縮小)。文字を切り替えると、その文字の紙に合わせ直す', async () => {
       ctrl.addGlyphs('あ');
       const stage = q<HTMLElement>('.stage');
       Object.defineProperty(stage, 'clientWidth', { value: 800, configurable: true });
       Object.defineProperty(stage, 'clientHeight', { value: 600, configurable: true });
       const zoom = (): number => Number(/scale\(([\d.]+)\)/.exec(paper().style.transform)![1]);
-      const fitHidden = (): boolean => Boolean(q<HTMLButtonElement>('.fit-btn').hidden);
+      const fitBtn = () => q<HTMLButtonElement>('.fit-btn');
       ctrl.setAdvanceWidth(6000); // 紙: 6500 × 1500 EM = 2080 × 480 px (size 320)
       await flush();
+      expect(zoom()).toBe(1); // 見ていた場所を見失わないよう、勝手に縮小しない
+      expect(fitBtn().hidden).toBe(false); // 全体を見たいときは、このボタン
+      fitBtn().click();
+      await flush();
       expect(zoom()).toBeCloseTo((800 - 24) / 2080, 4);
-      expect(fitHidden()).toBe(true); // 収まった状態 = fit。戻すボタンは出ない
-      ctrl.addGlyphs('い'); // 通常の文字 → 紙は EM スクエア → 倍率 1
+      expect(fitBtn().hidden).toBe(true); // 収まった状態 = fit。戻すボタンは出ない
+      ctrl.addGlyphs('い'); // 通常の文字 → 紙は EM スクエア → 倍率 1 (文字の切り替えは、その文字の紙に合わせ直す)
       await flush();
       expect(zoom()).toBeCloseTo(1, 6);
       expect([paper().style.width, paper().style.height]).toEqual(['320px', '320px']);
@@ -1059,8 +1063,11 @@ describe('Studio (スモーク: 実際にマウントして操作する)', () =>
       ctrl.setAdvanceWidth(6000);
       await flush();
       const fit = (): number => Number(/scale\(([\d.]+)\)/.exec(paper().style.transform)![1]);
+      expect(fit()).toBe(1); // 送り幅を変えただけでは縮小しない
+      q<HTMLButtonElement>('.fit-btn').click();
+      await flush();
       const z0 = fit();
-      expect(z0).toBeLessThan(1);
+      expect(z0).toBeLessThan(1); // 押すと、広がった紙全体が収まる倍率になる
       stage.dispatchEvent(Object.assign(new Event('wheel', { bubbles: true, cancelable: true }), { ctrlKey: true, deltaY: -200, deltaX: 0, clientX: 400, clientY: 300 }));
       await flush();
       expect(fit()).toBeGreaterThan(z0);
@@ -1070,6 +1077,111 @@ describe('Studio (スモーク: 実際にマウントして操作する)', () =>
       await flush();
       expect(fit()).toBeCloseTo(z0, 6); // 縮小した「紙全体が収まる」倍率に戻る (1 ではない)
       expect(btn.hidden).toBe(true);
+    });
+
+    describe('紙の範囲が変わっても、見ていた場所を見失わない (実機: 送り幅を変えると現在地が行方不明になる)', () => {
+      const viewState = () => {
+        const m = /translate\(([-\d.e]+)px, ([-\d.e]+)px\) scale\(([-\d.e]+)\)/.exec(paper().style.transform)!;
+        return { panX: Number(m[1]), panY: Number(m[2]), zoom: Number(m[3]) };
+      };
+      /**
+       * ステージの中心に映っている EM 座標。紙はステージの中心に置かれ (CSS の place-content: center。styles.test.ts で固定し、
+       * 実ブラウザで確認済み)、紙の中心を基準に拡大縮小するので、中心の位置は pan と zoom だけで決まる。
+       */
+      const emAtStageCenter = () => {
+        const [fx, fy, fw, fh] = vb('guides')!.split(' ').map(Number) as [number, number, number, number];
+        const v = viewState();
+        return { x: fx + fw * (0.5 - v.panX / (v.zoom * parseFloat(paper().style.width))), y: fy + fh * (0.5 - v.panY / (v.zoom * parseFloat(paper().style.height))) };
+      };
+      /** ステージは 344 × 344 (= 紙の基準サイズ 320 + 余白 24)。prefs の変更で layout() が走っても、基準サイズが変わらない大きさ */
+      const sizeStage = () => {
+        const stage = q<HTMLElement>('.stage');
+        Object.defineProperty(stage, 'clientWidth', { value: 344, configurable: true });
+        Object.defineProperty(stage, 'clientHeight', { value: 344, configurable: true });
+        return stage;
+      };
+      /** ctrl+ホイールで拡大し、ホイールでパンして、見る場所を (500, 500) から動かす */
+      const zoomAndPan = async (stage: HTMLElement) => {
+        stage.dispatchEvent(Object.assign(new Event('wheel', { bubbles: true, cancelable: true }), { ctrlKey: true, deltaY: -80, deltaX: 0, clientX: 460, clientY: 330 }));
+        stage.dispatchEvent(Object.assign(new Event('wheel', { bubbles: true, cancelable: true }), { ctrlKey: false, deltaY: -60, deltaX: -90, clientX: 400, clientY: 300 }));
+        await flush();
+      };
+
+      it('送り幅 1000 → 6000: 変更前に画面中央にあった EM 座標 (500, 500) が中央に留まり、勝手に極小へ縮小しない', async () => {
+        ctrl.addGlyphs('あ');
+        sizeStage();
+        await flush();
+        expect(emAtStageCenter().x).toBeCloseTo(500, 6);
+        expect(emAtStageCenter().y).toBeCloseTo(500, 6);
+        expect(viewState().zoom).toBe(1);
+        ctrl.setAdvanceWidth(6000);
+        await flush();
+        expect(emAtStageCenter().x).toBeCloseTo(500, 6); // 同じ場所が、同じ画面位置に映っている
+        expect(emAtStageCenter().y).toBeCloseTo(500, 6);
+        expect(viewState().zoom).toBe(1); // fit (≈ 0.37) に縮小されていない
+        expect(viewState().panX).toBeGreaterThan(0); // 紙は広がった分だけ右へ (中心が 500 → 3000)
+        expect(q<HTMLButtonElement>('.fit-btn').hidden).toBe(false); // 全体を見たいときの入口
+      });
+
+      it('拡大してパンしているときも、送り幅を広げる・戻す・「枠の外にも描く」を切り替えるたびに、見ていた EM 座標と倍率が保たれる', async () => {
+        ctrl.addGlyphs('あ');
+        const stage = sizeStage();
+        await flush();
+        await zoomAndPan(stage);
+        const before = emAtStageCenter();
+        const z = viewState().zoom;
+        expect(z).toBeGreaterThan(1.5);
+        expect(Math.abs(before.x - 500) + Math.abs(before.y - 500)).toBeGreaterThan(20); // 中心から動いている
+        const same = () => {
+          expect(emAtStageCenter().x).toBeCloseTo(before.x, 6);
+          expect(emAtStageCenter().y).toBeCloseTo(before.y, 6);
+          expect(viewState().zoom).toBe(z);
+        };
+        ctrl.setAdvanceWidth(6000);
+        await flush();
+        same();
+        ctrl.setAdvanceWidth(2000);
+        await flush();
+        same();
+        ctrl.setAdvanceWidth(1000);
+        await flush();
+        same();
+        ctrl.setPrefs({ bleed: true }); // 設定の変更 (reason は prefs) でも fit し直さない
+        await flush();
+        expect(vb('guides')).toBe('-250 -250 1500 1500');
+        same();
+        ctrl.setPrefs({ bleed: false });
+        await flush();
+        same();
+      });
+
+      it('はみ出した線を足して紙が広がっても、見ていた場所は動かない (拡大中に線を足しても飛ばない)', async () => {
+        ctrl.addGlyphs('あ');
+        const stage = sizeStage();
+        await flush();
+        await zoomAndPan(stage);
+        const before = emAtStageCenter();
+        const z = viewState().zoom;
+        ctrl.commitStroke(Array.from({ length: 8 }, (_, i) => ({ x: 900 + i * 300, y: -150 + i * 20, t: i * 12, p: 0.5 })), 320); // 右・上の枠の外へ
+        await flush();
+        expect(Number(vb('guides')!.split(' ')[2])).toBeGreaterThan(1500); // 紙が広がった
+        expect(emAtStageCenter().x).toBeCloseTo(before.x, 6);
+        expect(emAtStageCenter().y).toBeCloseTo(before.y, 6);
+        expect(viewState().zoom).toBe(z);
+      });
+
+      it('文字・プロジェクトの切り替えは従来どおり、その文字の紙全体が収まるよう fit し直す (見ていた場所は引き継がない)', async () => {
+        ctrl.addGlyphs('あ');
+        const stage = sizeStage();
+        ctrl.setAdvanceWidth(6000);
+        await flush();
+        await zoomAndPan(stage);
+        expect(viewState().zoom).toBeGreaterThan(1);
+        ctrl.addGlyphs('い'); // 別の文字へ (紙は EM スクエアに戻る)
+        await flush();
+        expect(viewState()).toEqual({ zoom: 1, panX: 0, panY: 0 });
+        expect(q<HTMLButtonElement>('.fit-btn').hidden).toBe(true);
+      });
     });
 
     it('合字の下絵: 送り幅が 1000 を超えると、構成文字は送り幅いっぱいに等分して並ぶ (1000 以下なら従来どおり EM スクエアに等分)', async () => {
