@@ -120,3 +120,38 @@ describe('styles.css: 紙はステージの中心に置く (ステージより�
     expect(rule('.fit-btn')).toMatch(/position:\s*absolute/);
   });
 });
+
+describe('styles.css: 形を整える中の拡大プレビュー窓 (.edit-loupe)', () => {
+  it('絶対配置の上隅・ポインタ素通し (ステージの操作を邪魔しない・出入りでレイアウトが動かない)', () => {
+    const body = rule('.edit-loupe');
+    expect(body).toMatch(/position:\s*absolute/);
+    expect(body).toMatch(/pointer-events:\s*none/);
+    expect(body).toMatch(/top:\s*10px/);
+    expect(rule('.edit-loupe.is-left')).toMatch(/left:\s*10px/);
+    expect(rule('.edit-loupe.is-right')).toMatch(/right:\s*10px/);
+    expect(body).not.toMatch(/(?:^|[;\s])(?:transition|animation)\s*:/); // 出入りは即時 (隠すときに遅れない)
+  });
+
+  it('一時的に浮く層: 控えめなガラスの枠 (固定の小さな角丸・1 段高い影) に、120px の白面', () => {
+    const body = rule('.edit-loupe');
+    expect(body).toMatch(/border-radius:\s*var\(--radius\)/); // 4px の固定値 (大きさに比例させない)
+    expect(body).toMatch(/--drop:\s*var\(--shadow-2\)/);
+    expect(body).toMatch(/width:\s*128px/);
+    expect(body).toMatch(/height:\s*128px/);
+    expect(body).toMatch(/padding:\s*4px/);
+    const face = rule('.loupe-face');
+    expect(face).toMatch(/width:\s*120px/);
+    expect(face).toMatch(/height:\s*120px/);
+    expect(face).toMatch(/background:\s*#fff/); // 本体は白面 (光沢・ぼかしを載せない)
+    expect(face).not.toMatch(/backdrop-filter|filter:/);
+    expect(face).toMatch(/overflow:\s*hidden/);
+  });
+
+  it('画の色は SVG の fill 属性で決まる: CSS で .loupe-stroke / .loupe-edited の fill を上書きしない (CSS は属性より強い)', () => {
+    expect(css).not.toMatch(/\.loupe-stroke\s*\{/);
+    expect(rule('.loupe-edited')).not.toMatch(/(?:^|[;\s])fill\s*:/);
+    expect(rule('.loupe-cross')).toMatch(/fill:\s*none/);
+    expect(rule('.loupe-cross-halo')).toMatch(/fill:\s*none/);
+    for (const sel of ['.loupe-ghost', '.loupe-edited', '.loupe-cross', '.loupe-cross-halo']) expect(rule(sel), sel).toMatch(/vector-effect:\s*non-scaling-stroke/); // 拡大しても線の太さは画面上で一定
+  });
+});

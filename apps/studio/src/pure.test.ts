@@ -196,6 +196,16 @@ describe('prefs', () => {
     expect(sanitizePrefs({ glass: 'no', stylusOnly: true, nope: 1 })).toEqual({ ...DEFAULT_PREFS, stylusOnly: true });
   });
 
+  it('editLoupe (形を整える中の拡大プレビュー): 既定はオン。保存された真偽値は保たれ、真偽値でない値は既定に戻る', () => {
+    expect(DEFAULT_PREFS.editLoupe).toBe(true);
+    expect(sanitizePrefs(null).editLoupe).toBe(true);
+    expect(sanitizePrefs({}).editLoupe).toBe(true); // 以前のバージョンで保存した設定 (キーが無い) でもオン
+    expect(sanitizePrefs({ editLoupe: false }).editLoupe).toBe(false);
+    expect(sanitizePrefs({ editLoupe: true }).editLoupe).toBe(true);
+    expect(sanitizePrefs({ editLoupe: 'off' }).editLoupe).toBe(true);
+    expect(sanitizePrefs({ editLoupe: 0 }).editLoupe).toBe(true);
+  });
+
   it('保存 → 読み込みで往復し、壊れた保存データでも既定値で起動する', () => {
     const s = new MemoryStorage();
     expect(savePrefs(s, { ...DEFAULT_PREFS, glass: false })).toBe(true);

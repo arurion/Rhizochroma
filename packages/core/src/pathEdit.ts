@@ -52,10 +52,25 @@ export function bendFalloff(distance: number, radius: number): number {
 }
 
 export interface BendOptions {
-  /** 追従する範囲の半径 = 全長 × radiusRatio (既定 0.3)。ただし minRadius 以上 */
+  /** 追従する範囲の半径 = 全長 × radiusRatio (既定 0.3)。ただし minRadius 以上、全長 × maxRadiusRatio 以下 */
   radiusRatio?: number;
-  /** 追従する範囲の最小半径 [EM] (既定 60) */
+  /** 追従する範囲の最小半径 [EM] (既定 60)。短い線では maxRadiusRatio の上限が優先される */
   minRadius?: number;
+  /**
+   * 追従する範囲の最大半径 = 全長 × maxRadiusRatio (既定 0.45)。短い線 (全長が minRadius の 2 倍ほど以下) で、
+   * 最小半径が線全体を覆って「片端を曲げたのに反対の端まで動く・中央を曲げたのに両端が動く」のを防ぐ。
+   * 0.5 未満なら、端を動かしても反対の端は動かず (距離は全長)、中央を動かしても両端は動かない (距離は全長の半分)。
+   */
+  maxRadiusRatio?: number;
+}
+
+/**
+ * 頂点移動の追従半径 [EM]。`max(minRadius, 全長 × radiusRatio)` を、全長 × maxRadiusRatio で頭打ちにする。
+ * (全長が約 133 EM を超える線では、これまでどおり `max(60, 0.3 × 全長)`。)
+ */
+export function bendRadius(total: number, opts: BendOptions = {}): number {
+  const raw = Math.max(opts.minRadius ?? 60, (opts.radiusRatio ?? 0.3) * total);
+  return Math.min(raw, (opts.maxRadiusRatio ?? 0.45) * total);
 }
 
 /**
@@ -68,7 +83,7 @@ export function bendRaw(raw: readonly RawPoint[], options: StrokeOptions, index:
   if (!Number.isFinite(dx) || !Number.isFinite(dy)) return null;
   const pinned = pinWidths(raw, options);
   const S = cumulativeLength(pinned);
-  const radius = Math.max(opts.minRadius ?? 60, (opts.radiusRatio ?? 0.3) * S[S.length - 1]!);
+  const radius = bendRadius(S[S.length - 1]!, opts);
   return pinned.map((p, i) => {
     const wgt = i === index ? 1 : bendFalloff(S[i]! - S[index]!, radius);
     return wgt === 0 ? p : { ...p, x: p.x + dx * wgt, y: p.y + dy * wgt };

@@ -667,6 +667,242 @@ describe('Studio (スモーク: 実際にマウントして操作する)', () =>
     expect(pts().every((p) => typeof p.w === 'number')).toBe(true);
   });
 
+  describe('形を整える中の拡大プレビュー窓 (指・カーソルで隠れる手元を、ステージの上隅に拡大して見せる)', () => {
+    const flush = () => new Promise((r) => setTimeout(r, 40));
+    const loupe = () => q<HTMLElement>('.edit-loupe');
+    const inLoupe = (sel: string) => loupe().querySelectorAll(sel);
+    /** 窓の中心 (EM) と一辺 (EM) */
+    const view = () => {
+      const [x, y, w, h] = q('.loupe-face').getAttribute('viewBox')!.split(' ').map(Number) as [number, number, number, number];
+      return { x: x + w / 2, y: y + h / 2, w, h };
+    };
+    /** 「あ」に 2 画描き、1 画目を形を整える対象にする。1 画目は EM (100,300) → (580,360)。つまみ (頂点 0) は画面 (100,200) */
+    async function enterEdit(): Promise<HTMLElement> {
+      ctrl.addGlyphs('あ');
+      ctrl.selectPreset(1);
+      const stage = fixLayout();
+      stroke(stage, 1, 'mouse', 200);
+      stroke(stage, 2, 'mouse', 400);
+      const row = root.querySelectorAll<HTMLElement>('.stroke-row')[0]!;
+      row.querySelector<HTMLButtonElement>('.row-hit')!.click();
+      btn(row, '形を整える: 点をドラッグで曲げ、線をドラッグで動かす (PC は矢印キーで微調整)').click();
+      await flush();
+      return stage;
+    }
+    const down = (stage: HTMLElement, id: number, x: number, y: number, pointerType = 'mouse') => stage.dispatchEvent(pointer('pointerdown', { id, x, y, pointerType }));
+    const move = (stage: HTMLElement, id: number, x: number, y: number, pointerType = 'mouse') => stage.dispatchEvent(pointer('pointermove', { id, x, y, pointerType }));
+    const up = (stage: HTMLElement, id: number, x: number, y: number, pointerType = 'mouse') => stage.dispatchEvent(pointer('pointerup', { id, x, y, pointerType }));
+
+    it('編集ドラッグの間だけ出る: モードに入っただけ・押しただけ (タップ) では出ず、動かすと出て、離すとすぐ (描画を待たずに) 消える', async () => {
+      const stage = await enterEdit();
+      expect(loupe().hidden).toBe(true); // 形を整えるモードに入っただけ。普段は一切出ない
+      expect(loupe().getAttribute('aria-hidden')).toBe('true');
+      down(stage, 21, 100, 200);
+      await flush();
+      expect(loupe().hidden).toBe(true); // 押しただけ
+      move(stage, 21, 101, 201); // 画面上で 4px 未満の揺れは、ドラッグとみなさない
+      await flush();
+      expect(loupe().hidden).toBe(true);
+      move(stage, 21, 100, 230);
+      await flush();
+      expect(loupe().hidden).toBe(false); // ドラッグ中
+      move(stage, 21, 100, 201); // 出発点の近くに戻しても、ドラッグ中は出しっぱなし (ちらつかない)
+      await flush();
+      expect(loupe().hidden).toBe(false);
+      up(stage, 21, 100, 230);
+      expect(loupe().hidden).toBe(true); // flush なし: 指を離した瞬間に消えている
+      await flush();
+      expect(loupe().hidden).toBe(true);
+      // タップ (つまみの選択) では一度も出ない
+      down(stage, 22, 100, 200);
+      up(stage, 22, 100, 200);
+      await flush();
+      expect(loupe().hidden).toBe(true);
+    });
+
+    it('中身: 動かさない他の画・動かす前のゴースト・編集後の輪郭・操作点の十字。操作点を中心に、見えている大きさの約 2.75 倍', async () => {
+      const stage = await enterEdit();
+      down(stage, 23, 100, 200);
+      move(stage, 23, 100, 230); // 頂点 0 を下へ 30px = 60 EM
+      await flush();
+      expect(inLoupe('.loupe-stroke')).toHaveLength(1); // 2 画目 (動かさない他の画)
+      expect(inLoupe('.loupe-ghost')).toHaveLength(1); // 動かす前の形
+      expect(inLoupe('.loupe-edited')).toHaveLength(1); // 編集後の輪郭
+      expect(inLoupe('.loupe-cross')).toHaveLength(1); // 操作点の細い十字
+      expect(inLoupe('.loupe-edited')[0]!.getAttribute('d')).not.toBe(inLoupe('.loupe-ghost')[0]!.getAttribute('d'));
+      expect(inLoupe('.loupe-stroke')[0]!.getAttribute('fill')).toBe(ctrl.currentStrokes[1]!.color);
+      // 中心 = 動かしている点 (EM 100, 360)。一辺 = 120px ÷ (2.75 × 画面上の 1EM 0.32px)
+      const v = view();
+      expect(v.x).toBeCloseTo(100, 2);
+      expect(v.y).toBeCloseTo(360, 2);
+      expect(v.w).toBeCloseTo(120 / (2.75 * 0.32), 2);
+      expect(v.h).toBeCloseTo(v.w, 6);
+      // 十字は、窓の中心 (動かしている点) にある
+      const cross = inLoupe('.loupe-cross')[0]!.getAttribute('d')!;
+      expect(cross).toContain(`M${(100 - 12 / (2.75 * 0.32)).toFixed(3)} 360.000H`);
+      // 窓は、本物の画 (層) とは別の物: 他の画の数は、動かしている画を除く
+      up(stage, 23, 100, 230);
+      await flush();
+      expect(ctrl.currentStrokes[0]!.rawPoints[0]!.y).toBeCloseTo(360, 6);
+    });
+
+    it('拡大してズームしているときは、その倍率の分さらに拡大して映す (見えている大きさの 2.75 倍が保たれる)', async () => {
+      const stage = await enterEdit();
+      stage.dispatchEvent(Object.assign(new Event('wheel', { bubbles: true, cancelable: true }), { ctrlKey: true, deltaY: -80, deltaX: 0, clientX: 300, clientY: 300 }));
+      await flush();
+      const zoom = Number(/scale\(([\d.]+)\)/.exec(q<HTMLElement>('.paper').style.transform)![1]);
+      expect(zoom).toBeGreaterThan(2);
+      // ズーム後の座標で、頂点 0 のあたりを押す (紙の矩形はテストで固定したまま。EM → 画面の対応は変わらないので、同じ位置を押す)
+      down(stage, 24, 100, 200);
+      move(stage, 24, 100, 230);
+      await flush();
+      expect(loupe().hidden).toBe(false);
+      expect(view().w).toBeCloseTo(120 / (2.75 * 0.32 * zoom), 2);
+      up(stage, 24, 100, 230);
+    });
+
+    it('線全体を動かす (平行移動) ときは、動かしている線の中心を映す', async () => {
+      const stage = await enterEdit();
+      const raw = ctrl.currentStrokes[0]!.rawPoints;
+      const cx = (Math.min(...raw.map((p) => p.x)) + Math.max(...raw.map((p) => p.x))) / 2;
+      const cy = (Math.min(...raw.map((p) => p.y)) + Math.max(...raw.map((p) => p.y))) / 2;
+      down(stage, 25, 180, 210); // つまみから離れた、線の上 (EM 260, 320) → 線全体の移動
+      move(stage, 25, 210, 210); // 右へ 30px = 60 EM
+      await flush();
+      expect(loupe().hidden).toBe(false);
+      expect(view().x).toBeCloseTo(cx + 60, 2);
+      expect(view().y).toBeCloseTo(cy, 2);
+      expect(inLoupe('.loupe-ghost')).toHaveLength(1);
+      up(stage, 25, 210, 210);
+      await flush();
+      expect(loupe().hidden).toBe(true);
+    });
+
+    it('窓の隅: 操作点が左半分なら右上、右半分なら左上。中央付近では前の隅を保つ (ちらつかない)', async () => {
+      const stage = await enterEdit();
+      const side = () => (loupe().classList.contains('is-left') ? 'left' : loupe().classList.contains('is-right') ? 'right' : 'none');
+      down(stage, 26, 100, 200); // 頂点 0 (EM x=100 → 画面 x=100: 左半分)
+      move(stage, 26, 100, 230);
+      await flush();
+      expect(side()).toBe('right');
+      move(stage, 26, 500, 200); // 操作点が EM x=900 (画面 x=500) へ
+      await flush();
+      expect(side()).toBe('left');
+      // この操作 (頂点 0 を曲げる) では、操作点の画面 x はポインタの x に一致する。ステージ幅 600 → 中央 300、余白 48px
+      move(stage, 26, 280, 200); // 中央 (300) を左へ越えたが、余白の内側 (> 252) → 左上のまま (余白が無ければ、ここで右上へ移ってしまう)
+      await flush();
+      expect(side()).toBe('left');
+      move(stage, 26, 200, 200); // 余白を越えた (< 252) → 右上へ
+      await flush();
+      expect(side()).toBe('right');
+      move(stage, 26, 320, 200); // 中央を右へ越えたが、余白の内側 (< 348) → 右上のまま (余白が無ければ、ここで左上へ移ってしまう)
+      await flush();
+      expect(side()).toBe('right');
+      up(stage, 26, 320, 200);
+      // 次のドラッグは、あらためて操作点の位置で決める (右半分で始めれば左上)
+      const raw = ctrl.currentStrokes[0]!.rawPoints;
+      const last = raw[raw.length - 1]!; // 終点 (EM 580 → 画面 x=340: 右半分)
+      down(stage, 27, 50 + last.x / 2, 50 + last.y / 2);
+      move(stage, 27, 50 + last.x / 2, 50 + last.y / 2 + 30);
+      await flush();
+      expect(side()).toBe('left');
+      up(stage, 27, 340, 270);
+    });
+
+    it('キャンセル (pointercancel)・2 本指ジェスチャ・別の画への切り替えで、すぐ消える', async () => {
+      const stage = await enterEdit();
+      // pointercancel
+      down(stage, 28, 100, 200);
+      move(stage, 28, 100, 230);
+      await flush();
+      expect(loupe().hidden).toBe(false);
+      stage.dispatchEvent(pointer('pointercancel', { id: 28, x: 100, y: 230 }));
+      expect(loupe().hidden).toBe(true); // flush なし
+      await flush();
+      expect(loupe().hidden).toBe(true);
+      expect(ctrl.currentStrokes[0]!.rawPoints[0]!.y).toBeCloseTo(300, 6); // 取り消したので、形は変わらない
+      // 2 本指ジェスチャ (指 1 本で編集ドラッグ中に、2 本目の指が触れる)
+      down(stage, 29, 100, 200, 'touch');
+      move(stage, 29, 100, 235, 'touch');
+      await flush();
+      expect(loupe().hidden).toBe(false);
+      down(stage, 30, 400, 400, 'touch');
+      expect(loupe().hidden).toBe(true);
+      await flush();
+      expect(loupe().hidden).toBe(true);
+      up(stage, 30, 400, 400, 'touch');
+      up(stage, 29, 100, 235, 'touch');
+      // 編集の対象が変わる (選択が外れて形を整えるモードを抜ける) と、ドラッグ中でも消える
+      down(stage, 31, 100, 200);
+      move(stage, 31, 100, 230);
+      await flush();
+      expect(loupe().hidden).toBe(false);
+      ctrl.selectStroke(null);
+      await flush();
+      expect(ctrl.pathEditTargetId).toBeNull();
+      expect(loupe().hidden).toBe(true);
+      up(stage, 31, 100, 230);
+    });
+
+    it('設定でオフにできる (既定はオン)。ドラッグ中にオフにすると、次の描画で消える。形を整える以外 (ふつうに描く) では出ない', async () => {
+      expect(ctrl.prefs.editLoupe).toBe(true);
+      const row = (): HTMLElement => Array.from(root.querySelectorAll<HTMLElement>('.pane-right .switch-row')).find((e) => e.textContent?.includes('形を整える中の拡大プレビュー'))!;
+      expect(row().getAttribute('aria-checked')).toBe('true');
+      const stage = await enterEdit();
+      down(stage, 32, 100, 200);
+      move(stage, 32, 100, 230);
+      await flush();
+      expect(loupe().hidden).toBe(false);
+      row().click(); // ドラッグ中にオフ
+      await flush();
+      expect(ctrl.prefs.editLoupe).toBe(false);
+      expect(row().getAttribute('aria-checked')).toBe('false');
+      expect(loupe().hidden).toBe(true);
+      move(stage, 32, 100, 240);
+      await flush();
+      expect(loupe().hidden).toBe(true); // オフの間は出ない
+      up(stage, 32, 100, 240);
+      row().click(); // オンに戻す
+      expect(ctrl.prefs.editLoupe).toBe(true);
+      // ふつうに描いているとき (形を整えるモードでない) は、オンでも出ない
+      ctrl.togglePathEdit(ctrl.currentStrokes[0]!.id);
+      await flush();
+      expect(ctrl.pathEditTargetId).toBeNull();
+      stroke(stage, 33, 'mouse', 100);
+      await flush();
+      expect(loupe().hidden).toBe(true);
+    });
+
+    it('対象の大きさでは出し分けない: ごく小さい画でも、大きな画でも、編集ドラッグ中は同じように出る', async () => {
+      ctrl.addGlyphs('あ');
+      const stage = fixLayout();
+      const toPx = (em: number, off: number) => off + em / 2; // 紙 500px = 1000 EM、左上 (50, 50)
+      const pts = (x0: number, y0: number, x1: number, y1: number) => Array.from({ length: 9 }, (_, i) => ({ x: x0 + ((x1 - x0) * i) / 8, y: y0 + ((y1 - y0) * i) / 8, t: i * 16, p: 0.5 }));
+      const cases = [
+        { name: '極小 (10 EM)', raw: pts(300, 400, 310, 404) },
+        { name: '小 (60 EM)', raw: pts(500, 500, 560, 520) },
+        { name: '大 (1100 EM)', raw: pts(50, 100, 950, 900) },
+      ];
+      for (const c of cases) {
+        ctrl.commitStroke(c.raw, 320);
+        const id = ctrl.currentStrokes[ctrl.currentStrokes.length - 1]!.id;
+        ctrl.selectStroke(id);
+        if (ctrl.pathEditTargetId !== id) ctrl.togglePathEdit(id);
+        await flush();
+        const sx = toPx(c.raw[0]!.x, 50);
+        const sy = toPx(c.raw[0]!.y, 50);
+        down(stage, 40, sx, sy);
+        move(stage, 40, sx + 20, sy + 20);
+        await flush();
+        expect(loupe().hidden, c.name).toBe(false);
+        expect(inLoupe('.loupe-edited'), c.name).toHaveLength(1);
+        up(stage, 40, sx + 20, sy + 20);
+        expect(loupe().hidden, c.name).toBe(true);
+        ctrl.togglePathEdit(id);
+      }
+    });
+  });
+
   it('合字: 左ペインの「合字」から追加 → 専用グリフが開き、下絵ガイドに構成文字が並ぶ。外すとゴミ箱へ', async () => {
     ctrl.addGlyphs('よ');
     ctrl.commitStroke(Array.from({ length: 8 }, (_, i) => ({ x: 200 + i * 40, y: 300, t: i * 10 })), 1000);
