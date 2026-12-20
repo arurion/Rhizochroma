@@ -321,6 +321,7 @@ export function createRightPane(ctrl: StudioController, helpers: PaneHelpers): P
   const xray = switchRow('X-Ray (輪郭と制御点)', (on) => ctrl.setPrefs({ xray: on }));
   const stylus = switchRow('スタイラス優先 (指では描かない)', (on) => ctrl.setPrefs({ stylusOnly: on }));
   const bleedSw = switchRow('枠の外にも描く (広い紙)', (on) => ctrl.setPrefs({ bleed: on }));
+  const loupeSw = switchRow('形を整える中の拡大プレビュー', (on) => ctrl.setPrefs({ editLoupe: on }));
 
   const variantRows = h('div', { class: 'rows', role: 'list' });
   const newVariantBtn = iconButton('plus', '新しい案を作る', () => {
@@ -381,7 +382,7 @@ export function createRightPane(ctrl: StudioController, helpers: PaneHelpers): P
       'div',
       { class: 'pane-body content' },
       h('section', { class: 'group' }, h('h3', { class: 'group-title' }, 'ペン'), presetRows, width.el, smoothing.el, reset),
-      h('section', { class: 'group' }, h('h3', { class: 'group-title' }, '表示'), guidesOn.el, xray.el, bleedSw.el, stylus.el),
+      h('section', { class: 'group' }, h('h3', { class: 'group-title' }, '表示'), guidesOn.el, xray.el, bleedSw.el, loupeSw.el, stylus.el),
       h('section', { class: 'group' }, h('h3', { class: 'group-title' }, '送り幅'), advance.el, h('label', { class: 'field' }, h('span', { class: 'field-label' }, '数値で指定 (最大 8000)'), advanceNum), h('div', { class: 'btn-row' }, advanceSum)),
       h('section', { class: 'group' }, h('div', { class: 'group-head' }, h('h3', { class: 'group-title' }, '案 (書き出されるのは採用中の案)'), h('span', { class: 'head-actions' }, newVariantBtn, dupVariantBtn)), variantRows, h('div', { class: 'btn-row' }, boldBtn, lightBtn)),
       h('section', { class: 'group' }, h('div', { class: 'group-head' }, strokeTitle, playBtn), strokeRows),
@@ -534,6 +535,7 @@ export function createRightPane(ctrl: StudioController, helpers: PaneHelpers): P
     xray.set(p.xray);
     stylus.set(p.stylusOnly);
     bleedSw.set(p.bleed);
+    loupeSw.set(p.editLoupe);
   };
 
   renderPresets();

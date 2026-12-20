@@ -1,5 +1,6 @@
-import { bendRaw, buildStrokeOutline, distanceToPolyline, pickHandleIndices, translateRaw, type RawPoint, type StrokeOptions } from '@rhizochroma/core';
+import { bendRaw, buildStrokeOutline, distanceToPolyline, pickHandleIndices, translateRaw, type PathCommand, type RawPoint, type StrokeOptions } from '@rhizochroma/core';
 import { EM_FRAME, LayeredCanvas, metricsOf, paperFrame, pathToSvgD, strokeOutline, type Frame } from '@rhizochroma/exporter';
+import type { Stroke } from '@rhizochroma/format';
 import { frameAt, planAnimation, prefixByFraction, type AnimPlan } from './anim';
 import type { StudioController } from './controller';
 import { clear, h } from './dom';
@@ -25,6 +26,15 @@ interface Drawing {
 /** つまみ (代表点) をつかめる半径 [画面上の px]。タッチで掴みやすいよう広め */
 const NODE_HIT_PX = 24;
 
+/** 形を整える中の拡大プレビュー窓: 窓の中身の一辺 [CSS px]。 */
+const LOUPE_PX = 120;
+/** プレビュー窓の拡大率。画面に見えている大きさ (紙の大きさ × ズーム) に対する倍率なので、ズームしていればその分さらに大きく見える */
+const LOUPE_MAGNIFY = 2.75;
+/** ポインタが押した位置から画面上でこれだけ動いたら、ドラッグとみなして窓を出す [px]。つまみのただのタップ (選択) で、窓が一瞬ちらつかないように */
+const LOUPE_START_PX = 4;
+/** 窓を反対の隅へ移すときの余白 (ステージ幅に対する割合)。中央付近で指が行き来しても、窓が左右にちらつかないように */
+const LOUPE_SIDE_HYSTERESIS = 0.08;
+
 /** 形を整えるモードのドラッグ: 点を曲げる ('bend') / 線全体を動かす ('move')。つまみ・線をつかむ場合と、余白からの相対ドラッグ (relative) がある */
 interface EditDrag {
   id: number;
@@ -41,6 +51,10 @@ interface EditDrag {
   dy: number;
   /** ドラッグ中のプレビュー用の生入力点 (編集後) */
   raw: RawPoint[];
+  /** 拡大プレビュー窓を出している隅 (null = まだ決めていない)。操作点が中央をまたぐまで動かさない */
+  loupeSide: 'left' | 'right' | null;
+  /** ポインタが LOUPE_START_PX 以上動いて、窓を出す状態になったか (一度出たら、ドラッグが終わるまで保つ) */
+  loupeOn: boolean;
 }
 
 /**
@@ -56,6 +70,11 @@ export class CanvasView {
   readonly #guides: SVGElement;
   readonly #xray: SVGElement;
   readonly #edit: SVGElement;
+  /** 形を整える中の拡大プレビュー窓 (ステージの上隅に固定。ドラッグ中だけ表示) */
+  readonly #loupe: HTMLElement;
+  readonly #loupeSvg: SVGElement;
+  /** 輪郭 → SVG の d 属性 (ドラッグ中、動かさない他の画を毎フレーム文字列にしなおさない) */
+  readonly #outlineD = new WeakMap<readonly PathCommand[], string>();
   readonly #fit: HTMLButtonElement;
   readonly #layered: LayeredCanvas;
   readonly #nav: TouchNavigator;
@@ -89,7 +108,9 @@ export class CanvasView {
     this.#paper = h('div', { class: 'paper' }, this.#guides as unknown as Node, committed, preview, this.#xray as unknown as Node, this.#edit as unknown as Node);
     this.#fit = h('button', { class: 'icon-btn fit-btn glass', type: 'button', 'aria-label': '表示位置を戻す', title: '表示位置を戻す', hidden: true }, icon('fit'));
     this.#fit.addEventListener('click', () => this.resetView());
-    this.el = h('div', { class: 'stage', role: 'application', 'aria-label': '作業キャンバス' }, this.#paper, this.#fit);
+    this.#loupeSvg = svgEl('svg', { class: 'loupe-face', viewBox: '0 0 100 100', 'aria-hidden': 'true' });
+    this.#loupe = h('div', { class: 'edit-loupe glass is-right', hidden: true, 'aria-hidden': 'true' }, this.#loupeSvg as unknown as Node);
+    this.el = h('div', { class: 'stage', role: 'application', 'aria-label': '作業キャンバス' }, this.#paper, this.#fit, this.#loupe);
     this.#layered = new LayeredCanvas(preview, committed);
     this.#nav = new TouchNavigator({ singlePan: () => this.#ctrl.prefs.stylusOnly });
 
@@ -221,9 +242,103 @@ export class CanvasView {
     const strokes = drag ? this.#ctrl.currentStrokes.filter((s) => s.id !== drag.id) : this.#ctrl.currentStrokes;
     this.#layered.renderCommitted(strokes, this.#ctrl.hoverStrokeId);
     const dragged = drag ? this.#ctrl.currentStrokes.find((s) => s.id === drag.id) : undefined;
-    if (drag && dragged) this.#layered.renderPreview(buildStrokeOutline(drag.raw, dragged.options, { final: true }), { fill: dragged.color });
+    let edited: PathCommand[] | null = null;
+    if (drag && dragged) {
+      edited = buildStrokeOutline(drag.raw, dragged.options, { final: true });
+      this.#layered.renderPreview(edited, { fill: dragged.color });
+    }
     this.#renderXray();
     this.#renderEdit();
+    this.#renderLoupe(drag, dragged, edited);
+  }
+
+  #hideLoupe(): void {
+    if (!this.#loupe.hidden) this.#loupe.hidden = true;
+  }
+
+  #outlineToD(s: Stroke): string {
+    const o = strokeOutline(s);
+    let d = this.#outlineD.get(o);
+    if (d === undefined) {
+      d = pathToSvgD(o);
+      this.#outlineD.set(o, d);
+    }
+    return d;
+  }
+
+  /**
+   * 形を整える中の拡大プレビュー窓。編集ドラッグ (曲げる・動かす) の間だけ、ステージの上隅に出して、
+   * 指・カーソルで隠れる操作点の周りを拡大して見せる (動かさない他の画・動かす前のゴースト・編集後の輪郭・操作点の十字)。
+   * 出すかどうかは「いま編集ドラッグ中か」と設定 (prefs.editLoupe) だけで決める。対象の大きさでは出し分けない。
+   * 窓は操作点の反対側の隅に置く (操作点が左半分なら右上、右半分なら左上)。ドラッグが終わる・取り消されると、すぐ隠す。
+   */
+  #renderLoupe(drag: EditDrag | null, dragged: Stroke | undefined, edited: PathCommand[] | null): void {
+    if (!drag || !dragged || !edited || !this.#ctrl.prefs.editLoupe) {
+      this.#hideLoupe();
+      return;
+    }
+    const ppe = (this.#size * this.#view.zoom) / 1000; // 画面上の 1 EM [px]
+    if (!drag.loupeOn) {
+      if (Math.hypot(drag.dx, drag.dy) * ppe < LOUPE_START_PX) {
+        this.#hideLoupe();
+        return;
+      }
+      drag.loupeOn = true;
+    }
+    const raw = drag.raw;
+    // 注目する点: 曲げているときは動かしている点、線全体を動かしているときは (編集後の) 線の中心
+    let fx: number;
+    let fy: number;
+    if (drag.kind === 'bend') {
+      const p = raw[drag.index]!;
+      fx = p.x;
+      fy = p.y;
+    } else {
+      let x0 = Infinity;
+      let x1 = -Infinity;
+      let y0 = Infinity;
+      let y1 = -Infinity;
+      for (const p of raw) {
+        x0 = Math.min(x0, p.x);
+        x1 = Math.max(x1, p.x);
+        y0 = Math.min(y0, p.y);
+        y1 = Math.max(y1, p.y);
+      }
+      fx = (x0 + x1) / 2;
+      fy = (y0 + y1) / 2;
+    }
+    // 窓の隅: 注目点の画面上の位置 (ステージ内の x) の反対側。中央付近では前の隅を保つ (ヒステリシス)
+    const stage = this.el.getBoundingClientRect();
+    const pr = this.#paper.getBoundingClientRect();
+    const fr = this.#frame;
+    const screenX = pr.left + ((fx - fr.x) / fr.w) * pr.width - stage.left;
+    const mid = stage.width / 2;
+    const margin = stage.width * LOUPE_SIDE_HYSTERESIS;
+    let side = drag.loupeSide;
+    if (side === null) side = screenX < mid ? 'right' : 'left';
+    else if (side === 'right' && screenX > mid + margin) side = 'left';
+    else if (side === 'left' && screenX < mid - margin) side = 'right';
+    drag.loupeSide = side;
+    this.#loupe.classList.toggle('is-left', side === 'left');
+    this.#loupe.classList.toggle('is-right', side === 'right');
+
+    // 窓の範囲: 注目点を中心に、画面に見えている大きさの LOUPE_MAGNIFY 倍で LOUPE_PX 四方が入る EM の幅
+    const span = LOUPE_PX / (LOUPE_MAGNIFY * ppe);
+    const n = (v: number): string => v.toFixed(3);
+    const svg = this.#loupeSvg;
+    svg.setAttribute('viewBox', `${n(fx - span / 2)} ${n(fy - span / 2)} ${n(span)} ${n(span)}`);
+    clear(svg);
+    for (const s of this.#ctrl.currentStrokes) {
+      if (s.id === drag.id || !s.visible) continue;
+      svg.append(svgEl('path', { class: 'loupe-stroke', fill: s.color, d: this.#outlineToD(s) }));
+    }
+    svg.append(svgEl('path', { class: 'loupe-ghost', d: this.#outlineToD(dragged) }));
+    svg.append(svgEl('path', { class: 'loupe-edited', fill: dragged.color, d: pathToSvgD(edited) }));
+    const arm = 12 / (LOUPE_MAGNIFY * ppe); // 十字の腕の長さ: 画面上で約 12px
+    const cross = `M${n(fx - arm)} ${n(fy)}H${n(fx + arm)}M${n(fx)} ${n(fy - arm)}V${n(fy + arm)}`;
+    svg.append(svgEl('path', { class: 'loupe-cross-halo', d: cross }));
+    svg.append(svgEl('path', { class: 'loupe-cross', d: cross }));
+    this.#loupe.hidden = false;
   }
 
   #handleIndices(s: { id: number; rawPoints: readonly RawPoint[] }): number[] {
@@ -302,7 +417,7 @@ export class CanvasView {
       }
     }
     e.preventDefault();
-    this.#editDrag = { id, pointerId: e.pointerId, kind, index, node, relative, start: { x: pos.x, y: pos.y }, dx: 0, dy: 0, raw: s.rawPoints };
+    this.#editDrag = { id, pointerId: e.pointerId, kind, index, node, relative, start: { x: pos.x, y: pos.y }, dx: 0, dy: 0, raw: s.rawPoints, loupeSide: null, loupeOn: false };
     this.requestRender();
   }
 
@@ -321,6 +436,7 @@ export class CanvasView {
   #cancelEditDrag(): void {
     if (!this.#editDrag) return;
     this.#editDrag = null;
+    this.#hideLoupe(); // 取り消し (2 本指ジェスチャ・別の画に切り替え・アニメーション) では、すぐ隠す
     this.#layered.renderPreview(null);
     this.requestRender();
   }
@@ -478,6 +594,7 @@ export class CanvasView {
     if (ed && e.pointerId === ed.pointerId) {
       this.#updateEditDrag(e);
       this.#editDrag = null;
+      this.#hideLoupe(); // 指を離したら、すぐ隠す (次の描画を待たない)
       this.#layered.renderPreview(null);
       // 動きが小さすぎるもの (ただのタップ) は形を変えない。つまみのタップは頂点の選択 (もう一度で解除)、それ以外のタップは選択の解除。
       // 1 回のドラッグ = 1 回の Undo

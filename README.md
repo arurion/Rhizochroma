@@ -48,7 +48,7 @@ apps/studio        Vite + TypeScript の Web スタジオ (Tinted Glass UI)
 | 2 | `core` の確定調整 (実機の描き心地反映、px 基準) + `format`: Unicode / スキーマ / 書き順保持ストア / 位置復元 Undo / ペンプリセット保存 | 完了 |
 | 3 | `core/fitting` (Schneider) + `exporter` (SVG, Canvas2D, OpenType・非BMP の cmap format 12) | 完了 |
 | 4 | `studio`: Tinted Glass 方針の UI + GitHub Pages 公開 (複数プロジェクト・案・ゴミ箱・Undo/Redo・自動保存) | 完了 |
-| 5 | 拡張: `weightMorph` (太字/細字の案) / `hinting` (既定オフ) / `sketchEdit` (部分修正) / パスの平行移動・中心線の頂点移動。`webglLoopBlinn` は見送り | 完了 |
+| 5 | 拡張: `weightMorph` (太字/細字の案) / `hinting` (既定オフ) / `sketchEdit` (部分修正) / パスの平行移動・中心線の頂点移動 (短い線でも反対の端は動かない・ドラッグ中は拡大プレビュー窓で手元を確認できる)。`webglLoopBlinn` は見送り | 完了 |
 | 6 | OpenType 拡張: 合字 (`liga`、ZWJ を含む絵文字列も) / 異体字 (IVS・SVS、cmap Format 14) / 送り幅・試し打ち / フォント設定 (名前・メタデータ・ウェイト) / 大きなグリフ (﷽ など) | 完了 |
 
 作業の引き継ぎ情報は [`docs/HANDOFF.md`](./docs/HANDOFF.md) にあります。

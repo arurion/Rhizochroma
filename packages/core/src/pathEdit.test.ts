@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { computeWidths } from './dynamics';
 import { makeStrokeOptions } from './options';
 import { buildStrokeOutline } from './pipeline';
-import { bendFalloff, bendRaw, distanceToPolyline, pickHandleIndices, translateRaw } from './pathEdit';
+import { bendFalloff, bendRadius, bendRaw, distanceToPolyline, pickHandleIndices, translateRaw } from './pathEdit';
 import { cumulativeLength, pinWidths } from './sketchEdit';
 import { hasPinnedWidths, isClosedOutline, type RawPoint } from './types';
 
@@ -150,12 +150,125 @@ describe('bendRaw (針金曲げ・ソフト追従)', () => {
     expect(same.map((p) => [p.x, p.y])).toEqual(raw.map((p) => [p.x, p.y]));
   });
 
-  it('追従の半径は全長に比例する (長い線ほど広く、短い線でも最小半径は保つ)', () => {
+  it('追従の半径は全長に比例する (長い線ほど広く)。最小半径は、全長が約 133 EM 以上の線で保つ', () => {
     const long = bendRaw(line(), opts, 10, 0, 100, { radiusRatio: 0.6 })!;
     const short = bendRaw(line(), opts, 10, 0, 100, { radiusRatio: 0.1 })!;
     expect(long[6]!.y - 500).toBeGreaterThan(short[6]!.y - 500);
-    const tiny = bendRaw(line(3), opts, 1, 0, 50)!; // 全長 100 → 0.3 × 100 = 30 < 最小 60
-    expect(tiny[0]!.y - 500).toBeGreaterThan(0); // 最小半径 60 > 50 (隣の点まで) なので追従する
+    // 全長 150 (点間隔 50): 0.3 × 150 = 45 < 最小 60 → 半径 60 (上限 0.45 × 150 = 67.5 に収まる)。隣の点 (50 離れている) まで追従する
+    const medium = bendRaw(line(4), opts, 1, 0, 50)!;
+    expect(medium[0]!.y - 500).toBeGreaterThan(0);
+    expect(medium[2]!.y - 500).toBeGreaterThan(0);
+    expect(medium[3]!.y).toBe(500); // 100 離れた端は動かない
+  });
+});
+
+/** 全長 total [EM] を n 点 (等間隔) で結んだ水平な線。点の添字 i の弧長は total × i / (n − 1) */
+function shortLine(total: number, n = 9): RawPoint[] {
+  return Array.from({ length: n }, (_, i) => ({ x: (total * i) / (n - 1), y: 500, t: i * 16 }));
+}
+
+describe('bendRaw: 短い線 (SPEC §3.3.1: 追従半径は全長の 45% まで)', () => {
+  it('bendRadius: max(最小半径, 全長 × 0.3) を、全長 × 0.45 で頭打ちにする。長い線では従来どおり', () => {
+    expect(bendRadius(40)).toBeCloseTo(18, 9); // 旧: 60 (線全体を覆っていた)
+    expect(bendRadius(100)).toBeCloseTo(45, 9); // 旧: 60
+    expect(bendRadius(133)).toBeCloseTo(59.85, 9);
+    expect(bendRadius(134)).toBe(60); // 約 133 EM 以上は、これまでどおり最小半径 60
+    expect(bendRadius(200)).toBe(60);
+    expect(bendRadius(400)).toBe(120); // 0.3 × 400
+    expect(bendRadius(0)).toBe(0);
+    expect(bendRadius(40, { maxRadiusRatio: 0.2 })).toBeCloseTo(8, 9);
+    expect(bendRadius(40, { minRadius: 5, radiusRatio: 0.1 })).toBe(5); // 上限 18 の内側なら、最小半径はそのまま
+  });
+
+  it('全長 40 EM: 始点を曲げても終点は動かない。動かした点はちょうど (dx, dy)、近い点は滑らかに追従する', () => {
+    const raw = shortLine(40);
+    const out = bendRaw(raw, opts, 0, -6, 30)!;
+    expect(out[0]).toMatchObject({ x: -6, y: 530 });
+    expect(out[8]).toMatchObject({ x: 40, y: 500 }); // 反対の端: 1 mm も動かない
+    expect(out[7]).toMatchObject({ x: 35, y: 500 }); // 距離 35 > 18 (= 半径) の点も動かない
+    const moves = out.map((p) => p.y - 500);
+    expect(moves[1]!).toBeGreaterThan(0); // 距離 5 の点は追従する
+    for (let i = 0; i < 8; i++) expect(moves[i + 1]!).toBeLessThanOrEqual(moves[i]! + 1e-9); // 遠いほど小さい (トゲにならない)
+    expect(moves.findIndex((v, i) => i > 0 && v === 0)).toBe(4); // 半径 18 の外 (距離 20 以上) は 0
+  });
+
+  it('全長 40 EM: 終点を曲げても始点は動かない (向きを逆にしても対称)', () => {
+    const out = bendRaw(shortLine(40), opts, 8, 12, -25)!;
+    expect(out[8]).toMatchObject({ x: 52, y: 475 });
+    expect(out[0]).toMatchObject({ x: 0, y: 500 });
+    expect(out[1]).toMatchObject({ x: 5, y: 500 });
+  });
+
+  it('全長 40 EM: 中央を曲げると、両端を固定したまましなる (左右対称・中央が最大)', () => {
+    const raw = shortLine(40);
+    const out = bendRaw(raw, opts, 4, 0, 40)!;
+    expect(out[4]).toMatchObject({ x: 20, y: 540 });
+    expect(out[0]).toMatchObject({ x: 0, y: 500 }); // 両端は動かない
+    expect(out[8]).toMatchObject({ x: 40, y: 500 });
+    const moves = out.map((p) => p.y - 500);
+    for (let k = 1; k <= 3; k++) expect(moves[4 - k]!).toBeCloseTo(moves[4 + k]!, 9); // 左右対称
+    expect(moves[3]!).toBeGreaterThan(0);
+    expect(moves[3]!).toBeLessThan(moves[4]!);
+    expect(moves[2]!).toBeLessThanOrEqual(moves[3]!);
+  });
+
+  it('全長 30〜130 EM のどの短い線でも、端を曲げれば反対の端は動かず、中央を曲げれば両端は動かない', () => {
+    for (const total of [30, 40, 55, 60, 80, 100, 120, 130]) {
+      for (const n of [3, 5, 9, 21]) {
+        const raw = shortLine(total, n);
+        const last = n - 1;
+        const mid = last / 2;
+        const fromStart = bendRaw(raw, opts, 0, 20, -35)!;
+        expect(fromStart[last]!, `total=${total} n=${n} 始点を曲げる`).toMatchObject({ x: raw[last]!.x, y: 500 });
+        const fromEnd = bendRaw(raw, opts, last, -20, 35)!;
+        expect(fromEnd[0]!, `total=${total} n=${n} 終点を曲げる`).toMatchObject({ x: raw[0]!.x, y: 500 });
+        const fromMid = bendRaw(raw, opts, mid, 15, 50)!;
+        expect(fromMid[0]!, `total=${total} n=${n} 中央を曲げる (始点)`).toMatchObject({ x: raw[0]!.x, y: 500 });
+        expect(fromMid[last]!, `total=${total} n=${n} 中央を曲げる (終点)`).toMatchObject({ x: raw[last]!.x, y: 500 });
+        expect(fromMid[mid]!).toMatchObject({ x: raw[mid]!.x + 15, y: 550 }); // 動かした点はちょうど動く
+      }
+    }
+  });
+
+  it('全長を問わず、端・中央を曲げたときの固定は崩れない (10〜2000 EM)', () => {
+    for (const total of [10, 25, 133, 134, 250, 700, 2000]) {
+      const raw = shortLine(total, 41);
+      expect(bendRaw(raw, opts, 0, 0, 80)![40]!.y).toBe(500);
+      expect(bendRaw(raw, opts, 40, 0, 80)![0]!.y).toBe(500);
+      const m = bendRaw(raw, opts, 20, 0, 80)!;
+      expect(m[0]!.y).toBe(500);
+      expect(m[40]!.y).toBe(500);
+    }
+  });
+
+  it('長い線の挙動は変わらない (全長 400 EM: 半径は 0.3 × 400 = 120。上限 0.45 × 400 = 180 の内側)', () => {
+    const raw = shortLine(400, 41); // 点の間隔 10
+    expect(bendRadius(400)).toBe(120);
+    const out = bendRaw(raw, opts, 0, 0, 100)!;
+    expect(out[6]!.y).toBeGreaterThan(500); // 距離 60: 追従する
+    expect(out[11]!.y).toBeGreaterThan(500); // 距離 110: 半径 120 の内側なので、わずかに追従する
+    expect(out[12]!.y).toBe(500); // 距離 120 = 半径: 重みは 0
+    expect(out[40]!.y).toBe(500);
+    // 半径の内側の点の重みは、bendFalloff そのもの (旧実装と同じ式)
+    expect(out[6]!.y - 500).toBeCloseTo(100 * bendFalloff(60, 120), 9);
+  });
+
+  it('半径の上限は指定できる (maxRadiusRatio)。短い線の追従は、全長が小さいほど狭い', () => {
+    const wide = bendRaw(shortLine(100), opts, 0, 0, 40, { maxRadiusRatio: 0.45 })!;
+    const narrow = bendRaw(shortLine(100), opts, 0, 0, 40, { maxRadiusRatio: 0.15 })!;
+    expect(wide[2]!.y - 500).toBeGreaterThan(narrow[2]!.y - 500); // 距離 25
+    expect(narrow[2]!.y).toBe(500); // 半径 15 の外
+  });
+
+  it('太さの固定・時刻・入力の非破壊は、短い線でも同じ', () => {
+    const raw = shortLine(40);
+    const copy = JSON.parse(JSON.stringify(raw));
+    const before = computeWidths(raw, opts, { final: true });
+    const out = bendRaw(raw, opts, 4, 0, 40)!;
+    expect(raw).toEqual(copy);
+    expect(out.map((p) => p.w)).toEqual(before);
+    out.forEach((p, i) => expect(p.t).toBe(raw[i]!.t));
+    expect(isClosedOutline(buildStrokeOutline(out, opts, { final: true, simplify: true }))).toBe(true);
   });
 });
 

@@ -322,6 +322,23 @@ select.text-input { appearance: auto; }
 .edit-ghost-line { fill: none; stroke: rgb(var(--accent-active) / 0.3); stroke-width: 1; }
 .edit-node.is-selected { fill: rgb(var(--accent-active) / 0.3); stroke-width: 3; }
 .edit-node { fill: #fff; stroke: rgb(var(--accent-active)); stroke-width: 2; vector-effect: non-scaling-stroke; }
+
+/* 形を整える中の拡大プレビュー窓: ドラッグ中だけ、ステージの上隅に出る (指で隠れる手元を拡大して見せる)。
+   一時的に浮く層なので、枠は控えめなガラス (.glass)・本体は白面・影は 1 段高い --shadow-2。
+   ポインタは素通し (ステージの操作を邪魔しない)。絶対配置なので、出入りでレイアウトは動かない。 */
+.edit-loupe {
+  position: absolute; top: 10px; z-index: 3;
+  box-sizing: border-box; width: 128px; height: 128px; padding: 4px;
+  border-radius: var(--radius); --drop: var(--shadow-2);
+  pointer-events: none;
+}
+.edit-loupe.is-left { left: 10px; }
+.edit-loupe.is-right { right: 10px; }
+.loupe-face { display: block; width: 120px; height: 120px; overflow: hidden; background: #fff; border-radius: 2px; }
+.loupe-ghost { fill: rgb(var(--accent-active) / 0.08); stroke: rgb(var(--accent-active) / 0.55); stroke-width: 1; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
+.loupe-edited { stroke: rgb(var(--accent-active) / 0.7); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.loupe-cross-halo { fill: none; stroke: rgb(255 255 255 / 0.85); stroke-width: 3; vector-effect: non-scaling-stroke; }
+.loupe-cross { fill: none; stroke: rgb(var(--accent-active)); stroke-width: 1; vector-effect: non-scaling-stroke; }
 .edit-node.is-active { fill: rgb(var(--accent-active)); }
 .xray-anchor { fill: rgb(244 114 182); }
 .fit-btn { position: absolute; left: 10px; bottom: calc(10px + env(safe-area-inset-bottom)); --drop: var(--shadow-1); }
