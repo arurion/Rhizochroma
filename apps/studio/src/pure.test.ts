@@ -216,7 +216,7 @@ describe('prefs', () => {
   });
 });
 
-import { fitZoomFor, keepFramePosition, type FrameRect, type ViewState } from './view';
+import { LOUPE_PX, fitZoomFor, keepFramePosition, loupeMagnify, loupeSpanEm, type FrameRect, type ViewState } from './view';
 
 describe('view: 大きなグリフの紙 (横長) への対応', () => {
   it('MIN_ZOOM は横長の紙全体を収められる小ささ (送り幅 8000 の紙も、狭い画面に収まる)', () => {
@@ -316,5 +316,68 @@ describe('view: keepFramePosition (紙の範囲が変わっても、見ていた
     expect(v.panX).toBeCloseTo(11400, 6);
     expect(v.panX).toBeGreaterThan(8 * (2080 / 2)); // 補正だけでは範囲外になりうる (紙の半径 8320px)
     expect(clampView(v, { w: 2080, h: 480 }).panX).toBe(8 * (2080 / 2));
+  });
+});
+
+describe('view: 拡大プレビュー窓の倍率と視野 (loupeMagnify / loupeSpanEm)', () => {
+  it('倍率: zoom 1 以下は 1.5 倍、大きくなるほど下げ (2.4 ÷ zoom)、zoom 約 2.3 以上は 1.05 倍 (ほぼ等倍の鏡)', () => {
+    expect(loupeMagnify(0.25)).toBe(1.5);
+    expect(loupeMagnify(0.5)).toBe(1.5);
+    expect(loupeMagnify(1)).toBe(1.5);
+    expect(loupeMagnify(1.6)).toBeCloseTo(1.5, 12); // 2.4 / 1.6 = 1.5 (浮動小数の誤差の範囲)
+    expect(loupeMagnify(2)).toBeCloseTo(1.2, 12);
+    expect(loupeMagnify(2.2)).toBeCloseTo(2.4 / 2.2, 12);
+    expect(loupeMagnify(2.4)).toBe(1.05); // 2.4 / 2.4 = 1 → 下限 1.05
+    expect(loupeMagnify(3)).toBe(1.05);
+    expect(loupeMagnify(8)).toBe(1.05);
+  });
+
+  it('倍率は zoom に対して単調に減り (増えない)、常に [1.05, 1.5] に収まる。不正な zoom は 1 として扱う', () => {
+    let prev = Infinity;
+    for (let z = 0.1; z <= 8.0001; z += 0.05) {
+      const m = loupeMagnify(z);
+      expect(m).toBeGreaterThanOrEqual(1.05);
+      expect(m).toBeLessThanOrEqual(1.5);
+      expect(m).toBeLessThanOrEqual(prev + 1e-12);
+      prev = m;
+    }
+    for (const bad of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) expect(loupeMagnify(bad)).toBe(loupeMagnify(1));
+    expect(loupeSpanEm(160, 360, 0)).toBeCloseTo(loupeSpanEm(160, 360, 1), 9);
+  });
+
+  it('視野: 紙 360px・窓 160px で、zoom 1 は約 296 EM、zoom 2 は約 185 EM、zoom 3 でも約 141 EM (旧: 121 / 60 / 40 EM)', () => {
+    expect(LOUPE_PX).toBe(160);
+    expect(loupeSpanEm(160, 360, 1)).toBeCloseTo(160 / (1.5 * 0.36), 9);
+    expect(loupeSpanEm(160, 360, 1)).toBeCloseTo(296.3, 1);
+    expect(loupeSpanEm(160, 360, 2)).toBeCloseTo(185.2, 1);
+    expect(loupeSpanEm(160, 360, 3)).toBeCloseTo(141.1, 1);
+    // 旧式 (窓 120px・倍率 2.75 固定) では、ズームしたぶんさらに狭くなっていた
+    const old = (zoom: number) => 120 / (2.75 * 0.36 * zoom);
+    expect(old(1)).toBeCloseTo(121.2, 1);
+    expect(old(2)).toBeCloseTo(60.6, 1);
+    expect(old(3)).toBeCloseTo(40.4, 1);
+    for (const z of [1, 2, 3]) expect(loupeSpanEm(160, 360, z)).toBeGreaterThan(old(z) * 2.3);
+  });
+
+  it('どの zoom (0.5〜8) でも視野が極端に狭くならない: 窓の一辺 160px に対する倍率は常に 1.05 倍以上 1.5 倍以下、視野は zoom に対して減るだけで急に潰れない', () => {
+    for (const size of [240, 360, 576]) {
+      let prev = Infinity;
+      for (let z = 0.5; z <= 8.0001; z += 0.1) {
+        const span = loupeSpanEm(160, size, z);
+        const pxPerEm = (size * z) / 1000;
+        expect(160 / (span * pxPerEm)).toBeCloseTo(loupeMagnify(z), 9); // 画面に見えている大きさの何倍かが、倍率そのもの
+        expect(span).toBeLessThanOrEqual(prev + 1e-9); // zoom が上がっても、視野は増えない
+        prev = span;
+        expect(span).toBeLessThanOrEqual(160 / (1.05 * pxPerEm) + 1e-9); // 拡大率は 1.05 倍以上: 視野は、ほぼ等倍 (1.05 倍) のときの広さを超えない
+        expect(span).toBeGreaterThanOrEqual(160 / (1.5 * pxPerEm) - 1e-9); // 拡大率は 1.5 倍以下: 視野は、1.5 倍のときの広さより狭くならない
+      }
+    }
+    // zoom 8 (最大) でも、紙 360px なら約 53 EM (文字の 5%) は映る。旧式は約 15 EM
+    expect(loupeSpanEm(160, 360, 8)).toBeGreaterThan(50);
+  });
+
+  it('窓が狭い画面で小さくなると (facePx が小さい)、映す範囲もそれに比例して狭くなる (拡大率は変わらない)', () => {
+    expect(loupeSpanEm(80, 360, 1)).toBeCloseTo(loupeSpanEm(160, 360, 1) / 2, 9);
+    expect(loupeSpanEm(134, 360, 2)).toBeCloseTo(134 / (1.2 * 0.72), 9);
   });
 });

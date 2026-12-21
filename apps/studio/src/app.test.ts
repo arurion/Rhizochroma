@@ -720,7 +720,7 @@ describe('Studio (スモーク: 実際にマウントして操作する)', () =>
       expect(loupe().hidden).toBe(true);
     });
 
-    it('中身: 動かさない他の画・動かす前のゴースト・編集後の輪郭・操作点の十字。操作点を中心に、見えている大きさの約 2.75 倍', async () => {
+    it('中身: 動かさない他の画・動かす前のゴースト・編集後の輪郭・操作点の十字。操作点を中心に、見えている大きさの 1.5 倍 (zoom 1)', async () => {
       const stage = await enterEdit();
       down(stage, 23, 100, 200);
       move(stage, 23, 100, 230); // 頂点 0 を下へ 30px = 60 EM
@@ -731,22 +731,22 @@ describe('Studio (スモーク: 実際にマウントして操作する)', () =>
       expect(inLoupe('.loupe-cross')).toHaveLength(1); // 操作点の細い十字
       expect(inLoupe('.loupe-edited')[0]!.getAttribute('d')).not.toBe(inLoupe('.loupe-ghost')[0]!.getAttribute('d'));
       expect(inLoupe('.loupe-stroke')[0]!.getAttribute('fill')).toBe(ctrl.currentStrokes[1]!.color);
-      // 中心 = 動かしている点 (EM 100, 360)。一辺 = 120px ÷ (2.75 × 画面上の 1EM 0.32px)
+      // 中心 = 動かしている点 (EM 100, 360)。一辺 = 160px ÷ (1.5 × 画面上の 1EM 0.32px) ≈ 333 EM (文字全体の 1/3 より広い)
       const v = view();
       expect(v.x).toBeCloseTo(100, 2);
       expect(v.y).toBeCloseTo(360, 2);
-      expect(v.w).toBeCloseTo(120 / (2.75 * 0.32), 2);
+      expect(v.w).toBeCloseTo(160 / (1.5 * 0.32), 2);
       expect(v.h).toBeCloseTo(v.w, 6);
       // 十字は、窓の中心 (動かしている点) にある
       const cross = inLoupe('.loupe-cross')[0]!.getAttribute('d')!;
-      expect(cross).toContain(`M${(100 - 12 / (2.75 * 0.32)).toFixed(3)} 360.000H`);
+      expect(cross).toContain(`M${(100 - 12 / (1.5 * 0.32)).toFixed(3)} 360.000H`);
       // 窓は、本物の画 (層) とは別の物: 他の画の数は、動かしている画を除く
       up(stage, 23, 100, 230);
       await flush();
       expect(ctrl.currentStrokes[0]!.rawPoints[0]!.y).toBeCloseTo(360, 6);
     });
 
-    it('拡大してズームしているときは、その倍率の分さらに拡大して映す (見えている大きさの 2.75 倍が保たれる)', async () => {
+    it('ズームしているときは、倍率を下げて (2.4 ÷ zoom。下限 1.05 倍)、視野を保つ。十字の腕も画面上で一定', async () => {
       const stage = await enterEdit();
       stage.dispatchEvent(Object.assign(new Event('wheel', { bubbles: true, cancelable: true }), { ctrlKey: true, deltaY: -80, deltaX: 0, clientX: 300, clientY: 300 }));
       await flush();
@@ -757,8 +757,123 @@ describe('Studio (スモーク: 実際にマウントして操作する)', () =>
       move(stage, 24, 100, 230);
       await flush();
       expect(loupe().hidden).toBe(false);
-      expect(view().w).toBeCloseTo(120 / (2.75 * 0.32 * zoom), 2);
+      const magnify = Math.max(1.05, Math.min(1.5, 2.4 / zoom)); // zoom ≈ 2.72 → 1.05 倍
+      expect(magnify).toBe(1.05);
+      expect(view().w).toBeCloseTo(160 / (magnify * 0.32 * zoom), 2);
+      // 十字の腕は、窓の中で約 12px (EM に直すと 12 ÷ (倍率 × 画面上の 1EM))
+      const arm = 12 / (magnify * 0.32 * zoom);
+      expect(inLoupe('.loupe-cross')[0]!.getAttribute('d')).toContain(`M${(100 - arm).toFixed(3)} 360.000H${(100 + arm).toFixed(3)}`);
       up(stage, 24, 100, 230);
+    });
+
+    it('zoom 1 / 2 / 3 でも、視野が極端に狭くならず、周囲のカーブや隣の画まで映る (旧: 約 136 / 68 / 45 EM)', async () => {
+      const stage = await enterEdit();
+      const zoomTo = async (z: number) => {
+        const cur = Number(/scale\(([\d.]+)\)/.exec(q<HTMLElement>('.paper').style.transform)![1]);
+        const dy = -Math.log(z / cur) / 0.0125; // ctrl+ホイール: zoom ×= exp(−deltaY × 0.0125)
+        stage.dispatchEvent(Object.assign(new Event('wheel', { bubbles: true, cancelable: true }), { ctrlKey: true, deltaY: dy, deltaX: 0, clientX: 300, clientY: 300 }));
+        await flush();
+        expect(Number(/scale\(([\d.]+)\)/.exec(q<HTMLElement>('.paper').style.transform)![1])).toBeCloseTo(z, 6);
+      };
+      // 紙は 320px (EM 1000 = 320px)。窓は 160px。倍率の式 (独立に書いた形): clamp(2.4 ÷ zoom, 1.05, 1.5)
+      const expected = (z: number) => 160 / (Math.max(1.05, Math.min(1.5, 2.4 / z)) * 0.32 * z);
+      const old = (z: number) => 120 / (2.75 * 0.32 * z);
+      const seen: Record<number, number> = {};
+      for (const z of [1, 2, 3]) {
+        await zoomTo(z);
+        down(stage, 60 + z, 100, 200);
+        move(stage, 60 + z, 100, 230);
+        await flush();
+        expect(loupe().hidden).toBe(false);
+        seen[z] = view().w;
+        expect(view().w, `zoom ${z}`).toBeCloseTo(expected(z), 2);
+        expect(view().w, `zoom ${z} は旧式より十分広い`).toBeGreaterThan(old(z) * 2.3);
+        up(stage, 60 + z, 100, 230);
+        await flush();
+        ctrl.undo(); // 曲げを元に戻して、次の zoom へ (同じ位置のつまみをつかめるように)
+      }
+      expect(seen[1]!).toBeGreaterThan(300); // 紙 320px なら 333 EM: 文字全体の約 1/3 四方
+      expect(seen[2]!).toBeGreaterThan(190); // 208 EM
+      expect(seen[3]!).toBeGreaterThan(150); // 159 EM
+    });
+
+    it('窓の中にも、紙と同じ基準線 (EM 枠・ベースライン・中心線・字面・送り幅) を、設定に従って画の奥に描く', async () => {
+      const stage = await enterEdit();
+      down(stage, 70, 100, 200);
+      move(stage, 70, 100, 230);
+      await flush();
+      const guideClasses = (root: ParentNode) => Array.from(root.querySelectorAll('.guide, .guide-advance')).map((e) => (e.getAttribute('class') ?? '').split(/\s+/).filter((c) => c.startsWith('guide-')).sort().join(' ')).sort();
+      const inPaper = () => guideClasses(q<SVGElement>('svg.guides'));
+      const inWindow = () => guideClasses(loupe());
+      // 既定: EM 枠・ベースライン (と送り幅の右端)
+      expect(inWindow()).toEqual(inPaper());
+      expect(inWindow()).toEqual(['guide-advance', 'guide-baseline', 'guide-em'].sort());
+      // 画より奥 (SVG の最初の子)。窓には送り幅の数字 (文字) は出さない
+      const face = q('.loupe-face');
+      expect(face.firstElementChild!.getAttribute('class')).toBe('loupe-guides');
+      expect(face.querySelector('text')).toBeNull();
+      expect(q('svg.guides').querySelector('.guide-advance-label')).not.toBeNull(); // 紙には出る
+      const order = Array.from(face.children).map((c) => c.getAttribute('class'));
+      expect(order.slice(0, 1)).toEqual(['loupe-guides']);
+      expect(order.indexOf('loupe-guides')).toBeLessThan(order.indexOf('loupe-stroke'));
+      expect(order.indexOf('loupe-guides')).toBeLessThan(order.indexOf('loupe-edited'));
+      // 送り幅の線は、窓の範囲の外でも位置は同じ (x = 送り幅)
+      const adv = q('.loupe-face .guide-advance');
+      expect(adv.getAttribute('x1')).toBe('1000');
+      expect(adv.getAttribute('x2')).toBe('1000');
+      expect(q('.loupe-face .guide-baseline').getAttribute('y1')).toBe(q('svg.guides .guide-baseline').getAttribute('y1'));
+      // 設定に従う (ドラッグ中に切り替えても、次の描画で反映)
+      ctrl.setPrefs({ guideFace: true, guideCenter: true, guideBaseline: false });
+      await flush();
+      expect(inWindow()).toEqual(inPaper());
+      expect(inWindow()).toEqual(['guide-advance', 'guide-center-x', 'guide-center-y', 'guide-em', 'guide-face'].sort());
+      ctrl.setPrefs({ guideEm: false, guideFace: false, guideCenter: false, guideBaseline: true });
+      await flush();
+      expect(inWindow()).toEqual(['guide-baseline']); // EM 枠をオフにすると、送り幅の線も消える (紙と同じ)
+      expect(inWindow()).toEqual(inPaper());
+      ctrl.setPrefs({ guideBaseline: false });
+      await flush();
+      expect(inWindow()).toEqual([]);
+      expect(q('.loupe-guides').children).toHaveLength(0);
+      up(stage, 70, 100, 230);
+    });
+
+    it('窓の実寸を測って映す範囲を決める: 狭い画面で窓が小さくなっても、拡大率は変わらない (viewBox と実寸が矛盾しない)', async () => {
+      const stage = await enterEdit();
+      const rect = (w: number) => () => ({ left: 0, top: 0, width: w, height: w, right: w, bottom: w, x: 0, y: 0, toJSON: () => ({}) });
+      q('.loupe-face').getBoundingClientRect = rect(134); // 例: 幅 320 の画面 (42vw = 134px)
+      loupe().getBoundingClientRect = rect(142);
+      down(stage, 71, 100, 200);
+      move(stage, 71, 100, 230);
+      await flush();
+      expect(view().w).toBeCloseTo(134 / (1.5 * 0.32), 2); // 160 ではなく、実寸 134 で計算する
+      up(stage, 71, 100, 230);
+    });
+
+    it('窓が広いので、狭いステージでは隅を切り替える余白を詰める (窓が操作点の上に重ならない)', async () => {
+      const stage = await enterEdit();
+      const rect = (w: number, h: number) => () => ({ left: 0, top: 0, width: w, height: h, right: w, bottom: h, x: 0, y: 0, toJSON: () => ({}) });
+      stage.getBoundingClientRect = rect(390, 600); // スマホ幅。中央 195、窓 168px → 余白は 195 − 168 − 18 = 9px (幅の 8% = 31px ではなく)
+      q('.loupe-face').getBoundingClientRect = rect(160, 160);
+      loupe().getBoundingClientRect = rect(168, 168);
+      const side = () => (loupe().classList.contains('is-left') ? 'left' : 'right');
+      down(stage, 72, 100, 200);
+      move(stage, 72, 100, 230); // 操作点の画面 x = 100 (左) → 右上
+      await flush();
+      expect(side()).toBe('right');
+      move(stage, 72, 200, 200); // 200: 中央を越えたが、余白 9px の内側 (< 204) → 右上のまま
+      await flush();
+      expect(side()).toBe('right');
+      move(stage, 72, 210, 200); // 210: 余白を越えた → 左上 (旧の 31px だと、窓の左端 (212) に操作点が潜り込むまで切り替わらなかった)
+      await flush();
+      expect(side()).toBe('left');
+      move(stage, 72, 190, 200); // 190: 中央を左へ越えたが、余白の内側 (> 186) → 左上のまま
+      await flush();
+      expect(side()).toBe('left');
+      move(stage, 72, 180, 200); // 180: 余白を越えた → 右上
+      await flush();
+      expect(side()).toBe('right');
+      up(stage, 72, 180, 200);
     });
 
     it('線全体を動かす (平行移動) ときは、動かしている線の中心を映す', async () => {

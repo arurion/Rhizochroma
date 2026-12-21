@@ -88,6 +88,34 @@ export function keepFramePosition(v: ViewState, size: number, prev: FrameRect, n
   return { ...v, panX: v.panX + k * dx, panY: v.panY + k * dy };
 }
 
+/** 形を整える中の拡大プレビュー窓: 窓の中身の一辺 [CSS px] の既定 (CSS の `--loupe` と同じ値。狭い画面では実寸がこれより小さくなる) */
+export const LOUPE_PX = 160;
+/** 拡大率の範囲。等倍 (1) に近づくほど「指の裏が見える鏡」になる */
+export const LOUPE_MAGNIFY_MAX = 1.5;
+export const LOUPE_MAGNIFY_MIN = 1.05;
+/** 拡大率 = clamp(LOUPE_MAGNIFY_FIT / zoom, MIN, MAX)。画面の拡大率 (zoom) に反比例して落とす。 */
+export const LOUPE_MAGNIFY_FIT = 2.4;
+
+/**
+ * 拡大プレビュー窓の、画面に見えている大きさに対する倍率。キャンバスの zoom が 1 以下なら 1.5 倍、
+ * zoom が大きいほど下げ、zoom 約 2.3 以上では 1.05 倍 (ほぼ等倍で、指の下を覗く鏡) にする。
+ * 倍率を固定すると、ズームしたぶんさらに拡大されて、窓に映る範囲 (EM) が zoom に反比例して狭くなり、頂点の近くしか見えなくなる。
+ * 不正な zoom (0 以下・非有限) は 1 として扱う。
+ */
+export function loupeMagnify(zoom: number): number {
+  const z = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
+  return Math.max(LOUPE_MAGNIFY_MIN, Math.min(LOUPE_MAGNIFY_MAX, LOUPE_MAGNIFY_FIT / z));
+}
+
+/**
+ * 拡大プレビュー窓の一辺 (`facePx` [px]) に映る範囲の一辺 [EM]。
+ * `size` は紙の大きさ [CSS px] (EM 1000 に相当)、`zoom` は表示の倍率。
+ */
+export function loupeSpanEm(facePx: number, size: number, zoom: number): number {
+  const pxPerEm = (size * (Number.isFinite(zoom) && zoom > 0 ? zoom : 1)) / 1000;
+  return facePx / (loupeMagnify(zoom) * pxPerEm);
+}
+
 export function viewTransformCss(v: ViewState): string {
   return `translate(${v.panX}px, ${v.panY}px) scale(${v.zoom})`;
 }

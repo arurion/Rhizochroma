@@ -327,14 +327,15 @@ select.text-input { appearance: auto; }
    一時的に浮く層なので、枠は控えめなガラス (.glass)・本体は白面・影は 1 段高い --shadow-2。
    ポインタは素通し (ステージの操作を邪魔しない)。絶対配置なので、出入りでレイアウトは動かない。 */
 .edit-loupe {
+  --loupe: min(160px, 42vw); /* 窓の中身の一辺。狭い画面では画面幅の 42% まで (canvasView は実寸を測って映す範囲を決める) */
   position: absolute; top: 10px; z-index: 3;
-  box-sizing: border-box; width: 128px; height: 128px; padding: 4px;
+  box-sizing: border-box; width: calc(var(--loupe) + 8px); height: calc(var(--loupe) + 8px); padding: 4px;
   border-radius: var(--radius); --drop: var(--shadow-2);
   pointer-events: none;
 }
 .edit-loupe.is-left { left: 10px; }
 .edit-loupe.is-right { right: 10px; }
-.loupe-face { display: block; width: 120px; height: 120px; overflow: hidden; background: #fff; border-radius: 2px; }
+.loupe-face { display: block; width: var(--loupe); height: var(--loupe); overflow: hidden; background: #fff; border-radius: 2px; }
 .loupe-ghost { fill: rgb(var(--accent-active) / 0.08); stroke: rgb(var(--accent-active) / 0.55); stroke-width: 1; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
 .loupe-edited { stroke: rgb(var(--accent-active) / 0.7); stroke-width: 1; vector-effect: non-scaling-stroke; }
 .loupe-cross-halo { fill: none; stroke: rgb(255 255 255 / 0.85); stroke-width: 3; vector-effect: non-scaling-stroke; }
