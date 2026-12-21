@@ -7,7 +7,7 @@ import { clear, h } from './dom';
 import { TouchNavigator, type NavAction } from './gestures';
 import { guideShapes, xrayGeometry } from './guides';
 import { icon } from './icons';
-import { INITIAL_VIEW, clampView, fitZoomFor, keepFramePosition, panBy, viewTransformCss, zoomAt, type PaperSize, type ViewState } from './view';
+import { INITIAL_VIEW, LOUPE_PX, clampView, fitZoomFor, keepFramePosition, loupeMagnify, loupeSpanEm, panBy, viewTransformCss, zoomAt, type PaperSize, type ViewState } from './view';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const svgEl = (tag: string, attrs: Record<string, string | number>): SVGElement => {
@@ -26,10 +26,6 @@ interface Drawing {
 /** つまみ (代表点) をつかめる半径 [画面上の px]。タッチで掴みやすいよう広め */
 const NODE_HIT_PX = 24;
 
-/** 形を整える中の拡大プレビュー窓: 窓の中身の一辺 [CSS px]。 */
-const LOUPE_PX = 120;
-/** プレビュー窓の拡大率。画面に見えている大きさ (紙の大きさ × ズーム) に対する倍率なので、ズームしていればその分さらに大きく見える */
-const LOUPE_MAGNIFY = 2.75;
 /** ポインタが押した位置から画面上でこれだけ動いたら、ドラッグとみなして窓を出す [px]。つまみのただのタップ (選択) で、窓が一瞬ちらつかないように */
 const LOUPE_START_PX = 4;
 /** 窓を反対の隅へ移すときの余白 (ステージ幅に対する割合)。中央付近で指が行き来しても、窓が左右にちらつかないように */
@@ -285,6 +281,10 @@ export class CanvasView {
       }
       drag.loupeOn = true;
     }
+    // 先に表示して、窓の実寸を測る (CSS で狭い画面では小さくなる。映す範囲の計算は実寸に合わせる)。レイアウトの無い環境では既定値
+    this.#loupe.hidden = false;
+    const facePx = this.#loupeSvg.getBoundingClientRect().width || LOUPE_PX;
+    const boxPx = this.#loupe.getBoundingClientRect().width || facePx + 8;
     const raw = drag.raw;
     // 注目する点: 曲げているときは動かしている点、線全体を動かしているときは (編集後の) 線の中心
     let fx: number;
@@ -313,7 +313,8 @@ export class CanvasView {
     const fr = this.#frame;
     const screenX = pr.left + ((fx - fr.x) / fr.w) * pr.width - stage.left;
     const mid = stage.width / 2;
-    const margin = stage.width * LOUPE_SIDE_HYSTERESIS;
+    // 余白は、窓の端から操作点まで (左右どちらの隅でも) 少なくとも 18px 空く範囲に収める (窓が広いと、中央付近では重なってしまうため)
+    const margin = Math.max(0, Math.min(stage.width * LOUPE_SIDE_HYSTERESIS, mid - boxPx - 18));
     let side = drag.loupeSide;
     if (side === null) side = screenX < mid ? 'right' : 'left';
     else if (side === 'right' && screenX > mid + margin) side = 'left';
@@ -322,23 +323,28 @@ export class CanvasView {
     this.#loupe.classList.toggle('is-left', side === 'left');
     this.#loupe.classList.toggle('is-right', side === 'right');
 
-    // 窓の範囲: 注目点を中心に、画面に見えている大きさの LOUPE_MAGNIFY 倍で LOUPE_PX 四方が入る EM の幅
-    const span = LOUPE_PX / (LOUPE_MAGNIFY * ppe);
+    // 窓の範囲: 注目点を中心に、画面に見えている大きさの `magnify` 倍 (zoom が大きいほど等倍に近づく) で、窓の一辺が入る EM の幅
+    const zoom = this.#view.zoom;
+    const magnify = loupeMagnify(zoom);
+    const span = loupeSpanEm(facePx, this.#size, zoom);
     const n = (v: number): string => v.toFixed(3);
     const svg = this.#loupeSvg;
     svg.setAttribute('viewBox', `${n(fx - span / 2)} ${n(fy - span / 2)} ${n(span)} ${n(span)}`);
     clear(svg);
+    // 基準線 (紙のガイドと同じ設定・同じ線)。画の奥に描く
+    const guides = svgEl('g', { class: 'loupe-guides' });
+    this.#appendGuideLines(guides, false);
+    svg.append(guides);
     for (const s of this.#ctrl.currentStrokes) {
       if (s.id === drag.id || !s.visible) continue;
       svg.append(svgEl('path', { class: 'loupe-stroke', fill: s.color, d: this.#outlineToD(s) }));
     }
     svg.append(svgEl('path', { class: 'loupe-ghost', d: this.#outlineToD(dragged) }));
     svg.append(svgEl('path', { class: 'loupe-edited', fill: dragged.color, d: pathToSvgD(edited) }));
-    const arm = 12 / (LOUPE_MAGNIFY * ppe); // 十字の腕の長さ: 画面上で約 12px
+    const arm = 12 / (magnify * ppe); // 十字の腕の長さ: 画面上で約 12px
     const cross = `M${n(fx - arm)} ${n(fy)}H${n(fx + arm)}M${n(fx)} ${n(fy - arm)}V${n(fy + arm)}`;
     svg.append(svgEl('path', { class: 'loupe-cross-halo', d: cross }));
     svg.append(svgEl('path', { class: 'loupe-cross', d: cross }));
-    this.#loupe.hidden = false;
   }
 
   #handleIndices(s: { id: number; rawPoints: readonly RawPoint[] }): number[] {
@@ -443,12 +449,6 @@ export class CanvasView {
 
   #renderGuides(): void {
     clear(this.#guides);
-    const p = this.#ctrl.prefs;
-    const m = metricsOf(this.#ctrl.project);
-    const shapes = guideShapes(
-      { em: p.guideEm, face: p.guideFace, baseline: p.guideBaseline, center: p.guideCenter },
-      { ascender: m.ascender, unitsPerEm: m.unitsPerEm },
-    );
     // 枠の外 (余白): 書ける範囲 [0, 送り幅] × [0, 1000] の外側を薄く塗って、EM の枠との違いが分かるようにする
     const fr = this.#frame;
     if (fr.x !== 0 || fr.y !== 0 || fr.w !== 1000 || fr.h !== 1000) {
@@ -465,18 +465,34 @@ export class CanvasView {
       this.#guides.append(g);
       if (u.slot > 0) this.#guides.append(svgEl('line', { class: 'underlay-split', x1: slotW * u.slot, y1: 0, x2: slotW * u.slot, y2: 1000, 'vector-effect': 'non-scaling-stroke' }));
     }
-    // 送り幅の右端ガイド線 (EM の枠と同じ表示の切り替えに従う)。1000 を超えるときは枠の右端に寄せて、はみ出しを示す
+    this.#appendGuideLines(this.#guides, true);
+  }
+
+  /**
+   * 基準線 (送り幅の右端・EM の枠・字面・ベースライン・中心線) を `target` に足す。表示するものは設定 (`prefs.guide*`) に従う。
+   * 紙のガイドと、形を整える中の拡大プレビュー窓の中のガイドが、同じ線・同じ設定・同じ見た目になるよう共有する。
+   * `withLabel` は送り幅の数字 (紙には出し、拡大窓には出さない: 文字が EM 単位の大きさで、窓では不釣り合いに大きくなるため)。
+   */
+  #appendGuideLines(target: SVGElement, withLabel: boolean): void {
+    const p = this.#ctrl.prefs;
+    const m = metricsOf(this.#ctrl.project);
+    const shapes = guideShapes(
+      { em: p.guideEm, face: p.guideFace, baseline: p.guideBaseline, center: p.guideCenter },
+      { ascender: m.ascender, unitsPerEm: m.unitsPerEm },
+    );
+    // 送り幅の右端ガイド線 (EM の枠と同じ表示の切り替えに従う)。紙は送り幅まで伸びるので、1000 を超えてもそのままの位置に引く
     if (p.guideEm) {
-      // 送り幅の右端ガイド線。紙は送り幅まで伸びるので、1000 を超えてもそのままの位置に引く
       const aw = this.#ctrl.advanceWidth;
-      this.#guides.append(svgEl('line', { class: 'guide-advance', x1: aw, y1: this.#frame.y, x2: aw, y2: this.#frame.y + this.#frame.h, 'vector-effect': 'non-scaling-stroke' }));
-      const label = svgEl('text', { class: 'guide-advance-label', x: Math.max(aw - 8, 8), y: 30, 'text-anchor': 'end' });
-      label.textContent = `送り幅 ${aw}`;
-      this.#guides.append(label);
+      target.append(svgEl('line', { class: 'guide-advance', x1: aw, y1: this.#frame.y, x2: aw, y2: this.#frame.y + this.#frame.h, 'vector-effect': 'non-scaling-stroke' }));
+      if (withLabel) {
+        const label = svgEl('text', { class: 'guide-advance-label', x: Math.max(aw - 8, 8), y: 30, 'text-anchor': 'end' });
+        label.textContent = `送り幅 ${aw}`;
+        target.append(label);
+      }
     }
     for (const g of shapes) {
       const common = { class: `guide guide-${g.id}`, 'vector-effect': 'non-scaling-stroke' };
-      this.#guides.append(
+      target.append(
         g.shape === 'rect'
           ? svgEl('rect', { ...common, x: g.x, y: g.y, width: g.w, height: g.h })
           : svgEl('line', { ...common, x1: g.x1, y1: g.y1, x2: g.x2, y2: g.y2 }),

@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { LOUPE_PX } from './view';
 import { describe, expect, it } from 'vitest';
 
 /**
@@ -132,19 +133,26 @@ describe('styles.css: 形を整える中の拡大プレビュー窓 (.edit-loupe
     expect(body).not.toMatch(/(?:^|[;\s])(?:transition|animation)\s*:/); // 出入りは即時 (隠すときに遅れない)
   });
 
-  it('一時的に浮く層: 控えめなガラスの枠 (固定の小さな角丸・1 段高い影) に、120px の白面', () => {
+  it('一時的に浮く層: 控えめなガラスの枠 (固定の小さな角丸・1 段高い影) に、160px の白面。狭い画面では画面幅の 42% まで縮む', () => {
     const body = rule('.edit-loupe');
     expect(body).toMatch(/border-radius:\s*var\(--radius\)/); // 4px の固定値 (大きさに比例させない)
     expect(body).toMatch(/--drop:\s*var\(--shadow-2\)/);
-    expect(body).toMatch(/width:\s*128px/);
-    expect(body).toMatch(/height:\s*128px/);
+    // 窓の中身の一辺 (--loupe) は、既定 160px。狭い画面では 42vw まで。枠はその外側に 4px の縁 (ガラス) を足した大きさ
+    expect(body).toMatch(/--loupe:\s*min\(160px,\s*42vw\)/);
+    expect(body).toMatch(/width:\s*calc\(var\(--loupe\)\s*\+\s*8px\)/);
+    expect(body).toMatch(/height:\s*calc\(var\(--loupe\)\s*\+\s*8px\)/);
     expect(body).toMatch(/padding:\s*4px/);
     const face = rule('.loupe-face');
-    expect(face).toMatch(/width:\s*120px/);
-    expect(face).toMatch(/height:\s*120px/);
+    expect(face).toMatch(/width:\s*var\(--loupe\)/);
+    expect(face).toMatch(/height:\s*var\(--loupe\)/);
     expect(face).toMatch(/background:\s*#fff/); // 本体は白面 (光沢・ぼかしを載せない)
     expect(face).not.toMatch(/backdrop-filter|filter:/);
     expect(face).toMatch(/overflow:\s*hidden/);
+  });
+
+  it('窓の既定の大きさ (CSS の 160px) と、視野の計算 (view.ts の LOUPE_PX) が同じ値', () => {
+    expect(LOUPE_PX).toBe(160);
+    expect(rule('.edit-loupe')).toContain(`min(${LOUPE_PX}px,`);
   });
 
   it('画の色は SVG の fill 属性で決まる: CSS で .loupe-stroke / .loupe-edited の fill を上書きしない (CSS は属性より強い)', () => {
