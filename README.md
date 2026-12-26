@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="apps/studio/public/icon.svg" width="112" height="112" alt="Rhizochroma のロゴ (R の字形に、青い払いとピンクの終点)">
+</p>
+
 # Rhizochroma
 
 > *"Rhizochroma: velvet paradox in kaleidoscope mirage, as meteor echoes orbit a deep cobalt catacomb, to illuminate hushed ember, rococo tempo, bronze memory; comet halo and utopian intuition unite a serendipity."*

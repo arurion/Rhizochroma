@@ -1,0 +1,17 @@
+{
+  "name": "Rhizochroma",
+  "short_name": "Rhizochroma",
+  "description": "手書きフォント制作のための、非破壊・速度連動型のベクター輪郭エンジンと Web スタジオ",
+  "lang": "ja",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "theme_color": "#e6f2ff",
+  "background_color": "#f6faff",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}
