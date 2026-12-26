@@ -400,6 +400,7 @@ Step 5 と §3.3.1 の完了後の拡張フェーズ。複数文字の並びを 
 * **書き出しの確認**: 詳細設定の「書き出したフォントを読み戻して確認」は、`FontFace` API で `.otf` を読み込み、各文字が `.notdef`（他フォントへのフォールバック）にならず、フォント自身のグリフで描かれるかを端末上で確かめる。非 BMP（`U+10000` 以降）の最終確認に使う。
 
 ---
+* **公式ロゴと PWA**: 公式ロゴ（案 D: Minimal-R）は `apps/studio/public/icon.svg`。ファビコン・`apple-touch-icon`・`manifest.webmanifest`（`name` = Rhizochroma、`display: standalone`、`theme_color` = `#e6f2ff`、`background_color` = `#f6faff`）・192/512px の PNG・Android のマスクに耐える maskable の PNG を `public/` から配信する。GitHub Pages の `/Rhizochroma/` のようなサブパスでも壊れないよう、`index.html`・manifest の参照はすべて相対パスにする。Service Worker は持たない（オフライン動作はしない）。
 
 ## 6. Lean 4 による設計整合性・不変条件の形式検証 (v4.36.0 検証済み)
 
