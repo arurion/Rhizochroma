@@ -413,3 +413,28 @@ select.text-input { appearance: auto; }
 @media (max-width: 1024px) {
   :root[data-glass='off'] .pane { background-color: color-mix(in srgb, rgb(var(--glass-tint)) calc(var(--glass-alpha-active) * 100%), rgb(var(--surface-base))); }
 }
+
+/* 操作ヘルプ (.help-modal): .sheet 規格 (固定幅・固定高さ・内部スクロール) のまま、本文だけの装飾。
+   章・項目の区切りは線でなく余白で表す。キーの表記 (kbd) は小さな面 + 下の影、コードは淡い色面。 */
+.sheet-head .head-actions { align-items: center; gap: 4px; }
+/* ヘルプを詳細設定などの上に開くとき、背面のダイアログ (inert) は見えなくする。ガラス越しに透けて、本文の背後に影が出るのを防ぐ。
+   画面を暗くするのはヘルプ自身のスクリム。ヘルプを閉じて inert が外れると、元どおり見える。 */
+.modal[inert] { visibility: hidden; }
+.help-body { scroll-padding-top: 8px; }
+.help-body:focus-visible { outline: none; }
+.help-intro { margin-top: 8px; }
+/* 目次: Markdown の目次のように、番号つきの縦 1 列。項目は幅いっぱい・同じ高さ・同じ左端にそろえる (枠のあるボタンを並べない) */
+.help-toc { margin: 2px var(--row-pad-x) 0; }
+.help-toc-list { margin: 0; padding: 0 0 0 1.7em; }
+.help-toc-item { margin: 0; padding: 0; color: var(--text-sub); font-size: 13px; line-height: 1.5; }
+.help-toc-link { display: block; box-sizing: border-box; width: 100%; min-height: 34px; margin: 0; padding: 6px 4px; border: 0; border-radius: 4px; background: transparent; color: rgb(var(--accent-active)); font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
+.help-toc-link:hover { background: rgb(var(--accent-active) / 0.08); }
+.help-section { padding: 22px 0 4px; }
+.help-heading { margin: 0 var(--row-pad-x) 2px; color: var(--text); font-size: 15px; font-weight: 700; letter-spacing: 0.02em; }
+.help-lead { margin: 2px var(--row-pad-x) 6px; }
+.help-list { margin: 0; padding: 0; }
+.help-item { margin: 0; padding: 7px var(--row-pad-x); }
+.help-term { margin: 0 0 2px; color: var(--text); font-size: 13px; font-weight: 600; line-height: 1.6; overflow-wrap: anywhere; }
+.help-desc { margin: 0; color: var(--text-sub); font-size: 13px; line-height: 1.75; overflow-wrap: anywhere; }
+.help-key { display: inline-block; min-width: 1.7em; padding: 0 6px; border-radius: 4px; background: rgb(255 255 255 / 0.78); box-shadow: 0 1px 0 rgb(15 23 42 / 0.22); color: var(--text); font-family: inherit; font-size: 12px; font-weight: 600; line-height: 1.6; text-align: center; }
+.help-code { padding: 0 4px; border-radius: 3px; background: rgb(var(--accent-active) / 0.1); color: var(--text); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }

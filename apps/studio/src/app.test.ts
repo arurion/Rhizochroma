@@ -1748,4 +1748,127 @@ describe('Studio: プロジェクトの切り替え (ファイルを経由しな
     make('細字の案を作る').click();
     expect(root.querySelectorAll('.variant-row')).toHaveLength(3);
   });
+
+  describe('操作ヘルプ (v1.0): 詳細設定の見出しのボタンと ? キーから開く、.sheet 規格のダイアログ', () => {
+    const helpModal = () => q<HTMLElement>('.help-modal');
+    const settingsModal = () => Array.from(root.querySelectorAll<HTMLElement>('.modal')).find((m) => m.querySelector('#settings-title'))!;
+    const openSettings = () => q<HTMLButtonElement>('.pane-foot .btn').click();
+    const keydown = (k: string, init: KeyboardEventInit = {}, target: EventTarget = document) => {
+      const ev = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...init });
+      target.dispatchEvent(ev);
+      return ev;
+    };
+
+    it('メイン画面にヘルプのボタンを増やさない: 入口は、詳細設定のダイアログの見出しの 1 つだけ', () => {
+      const entries = root.querySelectorAll<HTMLElement>('.help-open-btn');
+      expect(entries).toHaveLength(1);
+      expect(entries[0]!.closest('.modal')).toBe(settingsModal());
+      expect(entries[0]!.closest('.sheet-head')).not.toBeNull(); // 見出しの中
+      expect(entries[0]!.textContent).toContain('操作ヘルプ');
+      // ダイアログの外 (ヘッダー・左右のペイン) には、ヘルプの入口が無い
+      const outside = Array.from(root.querySelectorAll<HTMLElement>('button')).filter((b) => !b.closest('.modal'));
+      expect(outside.length).toBeGreaterThan(10);
+      for (const b of outside) expect(`${b.textContent} ${b.getAttribute('aria-label') ?? ''}`, b.outerHTML.slice(0, 80)).not.toMatch(/ヘルプ|使い方/);
+      expect(helpModal().hidden).toBe(true); // 普段は出ていない
+    });
+
+    it('詳細設定の「操作ヘルプ」で開く: 背面の詳細設定は操作できなくなり (inert)、閉じると戻る。設定は開いたまま', () => {
+      openSettings();
+      expect(settingsModal().hidden).toBe(false);
+      q<HTMLButtonElement>('.help-open-btn').click();
+      expect(helpModal().hidden).toBe(false);
+      expect(settingsModal().hasAttribute('inert')).toBe(true);
+      expect(settingsModal().hidden).toBe(false); // 閉じたわけではない
+      expect(helpModal().hasAttribute('inert')).toBe(false);
+      // ヘルプは、すべてのダイアログ (詳細設定・プロジェクト) より後ろ = 前面に置かれる
+      const modals = Array.from(root.querySelectorAll('.modal'));
+      expect(modals.length).toBeGreaterThanOrEqual(3);
+      expect(modals[modals.length - 1]).toBe(helpModal());
+      helpModal().querySelector<HTMLButtonElement>('.sheet-head button[aria-label="閉じる"]')!.click();
+      expect(helpModal().hidden).toBe(true);
+      expect(settingsModal().hasAttribute('inert')).toBe(false);
+      expect(settingsModal().hidden).toBe(false);
+    });
+
+    it('Escape は前面から 1 つずつ: ヘルプだけを閉じ (詳細設定は残る)、もう一度で詳細設定が閉じる。ヘルプの中でも、document でも同じ', () => {
+      openSettings();
+      q<HTMLButtonElement>('.help-open-btn').click();
+      // ヘルプの中 (フォーカスがある本文) で Escape
+      keydown('Escape', {}, helpModal().querySelector('.help-body')!);
+      expect(helpModal().hidden).toBe(true);
+      expect(settingsModal().hidden).toBe(false); // ここで詳細設定まで閉じない
+      keydown('Escape', {}, settingsModal().querySelector('.sheet-body')!);
+      expect(settingsModal().hidden).toBe(true);
+      // フォーカスがダイアログの外にあるときも、document の Escape は前面のヘルプから閉じる
+      openSettings();
+      q<HTMLButtonElement>('.help-open-btn').click();
+      keydown('Escape');
+      expect(helpModal().hidden).toBe(true);
+      expect(settingsModal().hidden).toBe(false);
+      keydown('Escape');
+      expect(settingsModal().hidden).toBe(true);
+    });
+
+    it('? キー: 開く・もう一度で閉じる。Ctrl / Meta / Alt 付き・入力欄の中では開かない', () => {
+      expect(keydown('?', { shiftKey: true }).defaultPrevented).toBe(true);
+      expect(helpModal().hidden).toBe(false);
+      keydown('?', { shiftKey: true });
+      expect(helpModal().hidden).toBe(true);
+      // 修飾キー付きは、1 回ずつ確かめる (続けて押すと、開閉のトグルが打ち消し合って、見逃す)
+      for (const mod of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }]) {
+        const ev = keydown('?', { shiftKey: true, ...mod });
+        expect(helpModal().hidden, JSON.stringify(mod)).toBe(true);
+        expect(ev.defaultPrevented, JSON.stringify(mod)).toBe(false); // ブラウザやほかのショートカットを奪わない
+      }
+      const input = q<HTMLInputElement>('input[aria-label="追加する文字"]');
+      keydown('?', { shiftKey: true }, input);
+      expect(helpModal().hidden).toBe(true); // 「?」を文字として入力している
+      keydown('?', { shiftKey: true });
+      expect(helpModal().hidden).toBe(false);
+      keydown('Escape');
+      expect(helpModal().hidden).toBe(true);
+    });
+
+    it('? キーで開いたヘルプは、背面に何も開いていなくても閉じられる。開くたびに先頭の章から始まる', () => {
+      keydown('?', { shiftKey: true });
+      const body = helpModal().querySelector<HTMLElement>('.help-body')!;
+      body.scrollTop = 500;
+      helpModal().querySelector<HTMLElement>('.scrim')!.click();
+      expect(helpModal().hidden).toBe(true);
+      keydown('?', { shiftKey: true });
+      expect(body.scrollTop).toBe(0);
+      keydown('Escape');
+    });
+
+    it('ヘルプを見ている間は、矢印キーで画を動かさない (本文のスクロールに使う)。閉じれば、形を整えるの微調整に戻る', () => {
+      ctrl.addGlyphs('あ');
+      ctrl.commitStroke(Array.from({ length: 8 }, (_, i) => ({ x: 200 + i * 80, y: 400 + i * 10, t: i * 16, p: 0.5 })), 320);
+      const id = ctrl.currentStrokes[0]!.id;
+      ctrl.togglePathEdit(id);
+      const x = () => ctrl.currentStrokes[0]!.rawPoints[0]!.x;
+      const x0 = x();
+      keydown('ArrowRight');
+      expect(x()).toBeCloseTo(x0 + 1, 6); // 形を整えるモード: 動く
+      keydown('?', { shiftKey: true });
+      expect(helpModal().hidden).toBe(false);
+      keydown('ArrowRight');
+      keydown('ArrowRight', { shiftKey: true });
+      expect(x()).toBeCloseTo(x0 + 1, 6); // ヘルプ中は動かない
+      keydown('Escape'); // ヘルプだけが閉じる (形を整えるモードは続く)
+      expect(helpModal().hidden).toBe(true);
+      expect(ctrl.pathEditTargetId).toBe(id);
+      keydown('ArrowRight');
+      expect(x()).toBeCloseTo(x0 + 2, 6);
+    });
+
+    it('ヘルプの章の内容が、画面に出ている: 6 つの章の見出し・番号つきの目次・VS17/VS18 の注意', () => {
+      keydown('?', { shiftKey: true });
+      const heads = Array.from(helpModal().querySelectorAll('h3.help-heading')).map((e) => e.textContent);
+      expect(heads).toEqual(['基本の描き方・タッチ操作', '4 つのペンと詳細設定', '「部分修正」と「形を整える」のコツ', '文字追加・合字・異体字', '採用候補 (案)・ゴミ箱・プロジェクト管理', 'PC のショートカット']);
+      expect(Array.from(helpModal().querySelectorAll('ol.help-toc-list > li > button')).map((e) => e.textContent)).toEqual(heads); // 目次の項目名 = 見出し
+      expect(helpModal().textContent).toContain('VS17 = U+E0100');
+      expect(helpModal().textContent).toContain('VS18 = U+E0101');
+      keydown('Escape');
+    });
+  });
 });

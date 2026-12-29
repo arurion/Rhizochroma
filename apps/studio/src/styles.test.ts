@@ -163,3 +163,54 @@ describe('styles.css: 形を整える中の拡大プレビュー窓 (.edit-loupe
     for (const sel of ['.loupe-ghost', '.loupe-edited', '.loupe-cross', '.loupe-cross-halo']) expect(rule(sel), sel).toMatch(/vector-effect:\s*non-scaling-stroke/); // 拡大しても線の太さは画面上で一定
   });
 });
+
+describe('styles.css: 操作ヘルプ (.help-modal) は .sheet 規格のまま', () => {
+  it('寸法は .sheet の --sheet-w / --sheet-h に従う: ヘルプ専用の幅・高さを定義しない。本文は .sheet-body の内部スクロール', () => {
+    expect(css).not.toMatch(/\.help-modal[^{}]*\{[^}]*(?:^|[;\s{])(?:width|height|max-width|max-height|min-width|min-height)\s*:/m);
+    for (const sel of ['.help-body', '.help-section', '.help-list', '.help-item']) {
+      expect(rule(sel), sel).not.toMatch(/(?:^|[;\s])(?:height|max-height|overflow(?:-y)?)\s*:/); // 独自のスクロール領域を作らない
+    }
+    expect(rule('.sheet')).toMatch(/width:\s*min\(var\(--sheet-w\),\s*100%\)/); // 画面より大きくならない
+    expect(rule('.sheet')).toMatch(/height:\s*min\(var\(--sheet-h\),\s*100%\)/);
+    expect(rule('.sheet')).toMatch(/overflow:\s*hidden/); // はみ出しは本文 (.sheet-body) の内部スクロールが受ける
+  });
+
+  it('背面のダイアログ (inert) は見えなくする: ヘルプをガラスの上に重ねても、背後の影が本文に透けない', () => {
+    expect(rule('.modal[inert]')).toMatch(/visibility:\s*hidden/);
+  });
+
+  it('目次は、Markdown の目次のような番号つきの縦 1 列: 項目は幅いっぱい・同じ最小の高さ・左寄せ。枠のあるボタンや横並び (btn-row / inline-block / flex) にしない', () => {
+    const link = rule('.help-toc-link');
+    expect(link).toMatch(/display:\s*block/);
+    expect(link).toMatch(/width:\s*100%/);
+    expect(link).toMatch(/min-height:\s*\d+px/);
+    expect(link).toMatch(/text-align:\s*left/);
+    expect(link).toMatch(/background:\s*transparent/);
+    expect(link).toMatch(/border:\s*0/);
+    for (const sel of ['.help-toc', '.help-toc-list', '.help-toc-item']) {
+      expect(rule(sel), sel).not.toMatch(/display:\s*(?:flex|inline|grid|inline-block)/);
+      expect(rule(sel), sel).not.toMatch(/(?:^|[;\s])(?:float|column-count|columns)\s*:/);
+    }
+    expect(rule('.help-toc-list')).not.toMatch(/list-style\s*:\s*none/); // 番号を消さない (ol の番号)
+  });
+
+  it('区切りは線でなく余白: 章・項目に border を使わない。キー表記は面と影、コードは淡い色面', () => {
+    for (const sel of ['.help-section', '.help-heading', '.help-lead', '.help-item', '.help-term', '.help-desc']) {
+      expect(rule(sel), sel).not.toMatch(/(?:^|[;\s])border(?:-[a-z]+)?\s*:/);
+    }
+    const key = rule('.help-key');
+    expect(key).toMatch(/background:/);
+    expect(key).toMatch(/box-shadow:/);
+    expect(key).toMatch(/border-radius:\s*4px/); // 小さな固定の角丸
+    expect(key).not.toMatch(/(?:^|[;\s])border\s*:/);
+    expect(rule('.help-code')).toMatch(/border-radius:\s*3px/);
+  });
+
+  it('見出しの階層: 章の見出し (15px・太字) は、項目の見出し語 (13px) より強い。説明は読みやすい行間', () => {
+    const px = (sel: string, prop: string) => Number(new RegExp(`${prop}:\\s*(\\d+(?:\\.\\d+)?)px`).exec(rule(sel))![1]);
+    expect(px('.help-heading', 'font-size')).toBeGreaterThan(px('.help-term', 'font-size'));
+    expect(rule('.help-heading')).toMatch(/font-weight:\s*700/);
+    expect(Number(/line-height:\s*([\d.]+)/.exec(rule('.help-desc'))![1])).toBeGreaterThanOrEqual(1.6);
+    expect(rule('.help-desc')).toMatch(/overflow-wrap:\s*anywhere/); // コードポイントの長い並びでも、はみ出さない
+  });
+});

@@ -3,6 +3,7 @@ import { CanvasView } from './canvasView';
 import type { StudioController } from './controller';
 import { h } from './dom';
 import { icon } from './icons';
+import { createHelp } from './help';
 import { createLeftPane, createRightPane } from './panels';
 import { createProjects } from './projects';
 import { createSettings } from './settings';
@@ -47,7 +48,14 @@ export function mountApp(root: HTMLElement, ctrl: StudioController): MountedApp 
   };
   const left = createLeftPane(ctrl, helpers);
   const right = createRightPane(ctrl, helpers);
-  const settings = createSettings(ctrl, { toast, confirm: (m) => window.confirm(m) });
+  // 操作ヘルプ: 詳細設定の見出しのボタンか、PC の ? キーで開く。開いている間は、背面のダイアログを触れなくする (inert)
+  const help = createHelp({
+    onToggle: (open) => {
+      settings.el.toggleAttribute('inert', open);
+      projects.el.toggleAttribute('inert', open);
+    },
+  });
+  const settings = createSettings(ctrl, { toast, confirm: (m) => window.confirm(m), openHelp: () => help.open() });
   const projects = createProjects(ctrl, { toast, confirm: (m) => window.confirm(m) });
   view.onPlayingChange = (on) => right.setPlaying(on);
 
@@ -65,7 +73,7 @@ export function mountApp(root: HTMLElement, ctrl: StudioController): MountedApp 
   const scrim = h('div', { class: 'scrim drawer-scrim', hidden: true });
   scrim.addEventListener('click', () => setDrawer(null));
   const workspace = h('main', { class: 'workspace' }, left.el, view.el, right.el);
-  const app = h('div', { class: 'app' }, header, workspace, scrim, settings.el, projects.el, toastEl);
+  const app = h('div', { class: 'app' }, header, workspace, scrim, settings.el, projects.el, help.el, toastEl);
   root.replaceChildren(app);
 
   function setDrawer(next: 'left' | 'right' | null): void {
@@ -130,15 +138,21 @@ export function mountApp(root: HTMLElement, ctrl: StudioController): MountedApp 
     } else if (mod && e.key.toLowerCase() === 'y') {
       e.preventDefault();
       ctrl.redo();
-    } else if (e.key.startsWith('Arrow') && !mod && !e.altKey && ctrl.pathEditTargetId !== null && !projects.isOpen && !settings.isOpen) {
+    } else if (e.key.startsWith('Arrow') && !mod && !e.altKey && ctrl.pathEditTargetId !== null && !projects.isOpen && !settings.isOpen && !help.isOpen) {
       // 形を整えるモード: 矢印キーで線全体を微調整 (Shift で 10 倍)。連続した微調整は 1 回の Undo にまとまる
       const step = e.shiftKey ? 10 : 1;
       const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
       const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
       e.preventDefault();
       ctrl.nudgeStroke(ctrl.pathEditTargetId, dx, dy);
+    } else if (e.key === '?' && !mod && !e.altKey) {
+      // ? (Shift + /): 操作ヘルプ。開いていれば閉じる
+      e.preventDefault();
+      if (help.isOpen) help.close();
+      else help.open();
     } else if (e.key === 'Escape') {
-      if (projects.isOpen) projects.close();
+      if (help.isOpen) help.close();
+      else if (projects.isOpen) projects.close();
       else if (settings.isOpen) settings.close();
       else if (view.playing) view.stopAnimation();
       else if (ctrl.pathEditTargetId !== null) ctrl.togglePathEdit(ctrl.pathEditTargetId);
