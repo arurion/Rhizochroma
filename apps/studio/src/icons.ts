@@ -33,6 +33,8 @@ const PATHS = {
   variant: '<rect x="4" y="4" width="11" height="11" rx="2"/><rect x="9" y="9" width="11" height="11" rx="2"/>',
   redraw: '<path d="M3 17c3-8 6-8 9-3s6 3 9-7"/><path d="M8 21l2-2 5-5"/>',
   fit: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
+  // ヘルプ: 円の中の疑問符 (Unicode の絵文字は使わない)
+  help: '<circle cx="12" cy="12" r="9"/><path d="M9.6 9.4a2.5 2.5 0 0 1 4.9.7c0 1.7-2.5 2.2-2.5 3.9"/><circle cx="12" cy="17.3" r=".5"/>',
 } as const;
 
 export type IconName = keyof typeof PATHS;

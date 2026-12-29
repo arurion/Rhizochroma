@@ -401,6 +401,7 @@ Step 5 と §3.3.1 の完了後の拡張フェーズ。複数文字の並びを 
 
 ---
 * **公式ロゴと PWA**: 公式ロゴ（案 D: Minimal-R）は `apps/studio/public/icon.svg`。ファビコン・`apple-touch-icon`・`manifest.webmanifest`（`name` = Rhizochroma、`display: standalone`、`theme_color` = `#e6f2ff`、`background_color` = `#f6faff`）・192/512px の PNG・Android のマスクに耐える maskable の PNG を `public/` から配信する。GitHub Pages の `/Rhizochroma/` のようなサブパスでも壊れないよう、`index.html`・manifest の参照はすべて相対パスにする。Service Worker は持たない（オフライン動作はしない）。
+* **操作ヘルプ**: 詳細設定のダイアログの見出しのボタン、または PC の `?` キーで開く、`.sheet` 規格（固定幅・固定高さ・内部スクロール・Escape で閉じる）のダイアログ。メイン画面にボタンは増やさない。番号つきの縦 1 列の目次と、6 つの章（基本の描き方・タッチ操作／4 つのペンと詳細設定／部分修正と形を整えるのコツ／文字追加・合字・異体字／案・ゴミ箱・プロジェクト管理／PC のショートカット）。絵文字は使わず、本文は実際の UI の文言と食い違わないよう、テストで検査する。
 
 ## 6. Lean 4 による設計整合性・不変条件の形式検証 (v4.36.0 検証済み)
 

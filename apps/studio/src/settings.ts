@@ -11,6 +11,8 @@ import { iconButton, slider, switchRow, textButton, type SliderHandle } from './
 export interface SettingsHelpers {
   toast(message: string): void;
   confirm(message: string): boolean;
+  /** 操作ヘルプを開く (見出しのボタン。省略すると、ボタンは出ない) */
+  openHelp?(): void;
 }
 
 export interface Settings {
@@ -266,10 +268,13 @@ export function createSettings(ctrl: StudioController, helpers: SettingsHelpers)
   );
 
   const closeBtn = iconButton('close', '閉じる', () => api.close());
+  // 操作ヘルプへの入口: メイン画面にボタンを増やさず、この見出しの 1 つだけ (PC は ? キーでも開く)
+  const helpBtn = helpers.openHelp ? textButton('操作ヘルプ', () => helpers.openHelp?.(), { icon: 'help' }) : null;
+  helpBtn?.classList.add('help-open-btn');
   const sheet = h(
     'section',
     { class: 'sheet glass is-active', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'settings-title' },
-    h('div', { class: 'sheet-head' }, h('h2', { id: 'settings-title', class: 'pane-title on-glass-text' }, '詳細設定'), closeBtn),
+    h('div', { class: 'sheet-head' }, h('h2', { id: 'settings-title', class: 'pane-title on-glass-text' }, '詳細設定'), h('span', { class: 'head-actions' }, ...(helpBtn ? [helpBtn] : []), closeBtn)),
     h(
       'div',
       { class: 'sheet-body content' },
