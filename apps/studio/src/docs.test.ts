@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { MAX_WIDTH_PX, MIN_WIDTH_PX } from '@rhizochroma/core';
 import { FORMAT_VERSION, MAX_ADVANCE_WIDTH } from '@rhizochroma/format';
+import { loupeMagnify } from './view';
 
 /**
  * ドキュメントと実装・ドキュメント同士の食い違いを、CI で検出する (v1.0 仕上げ 3/3)。
@@ -11,6 +13,7 @@ const readme = read('README.md');
 const handoff = read('docs/HANDOFF.md');
 const spec = read('SPEC.md');
 const pagesWorkflow = read('.github/workflows/pages.yml');
+const patents = read('docs/PATENTS.md');
 
 interface Item {
   line: number;
@@ -141,5 +144,108 @@ describe('README: 公開 URL と主要機能', () => {
     expect(rows).toHaveLength(7);
     for (const r of rows) expect(r.trimEnd().endsWith('| 完了 |'), r.slice(0, 30)).toBe(true);
     expect(rows[6]).toContain('仕上げ (v1.0)');
+  });
+});
+
+describe('docs/PATENTS.md: 特許まわりの設計境界', () => {
+  /** `## 見出し` から次の `## ` までの節 */
+  const section = (doc: string, head: string): string => {
+    const i = doc.indexOf(`\n## ${head}`);
+    expect(i, head).toBeGreaterThan(-1);
+    const j = doc.indexOf('\n## ', i + 4);
+    return doc.slice(i, j === -1 ? undefined : j);
+  };
+
+  it('確定版の構成: 表題・免責・4 つの節が、この順序で揃っている。草案・未適用の表記は無い', () => {
+    expect(patents.startsWith('# Rhizochroma 特許まわりの設計境界\n')).toBe(true);
+    // 免責 (法的助言・非侵害保証ではない) は、消さない
+    expect(patents).toContain('AI による調査の整理であり、弁理士鑑定・法的助言・非侵害保証ではありません');
+    expect(patents).toContain('要原簿確認');
+    expect(patents).not.toMatch(/草案|未適用/);
+    const heads = Array.from(patents.matchAll(/^## (.+)$/gm), (m) => m[1]);
+    expect(heads).toEqual(['SPEC.md 特許切れ日付の書き分け', '距離を保つ設計境界（非目標）', '運用方針', '未確認残件（本格配布・商用化前にスポット確認）']);
+  });
+
+  it('距離を保つ設計境界は 14 項目で、1〜14 の連番。各項目は太字の見出しを持ち、特許に基づく項目は対象の特許 (番号または系) を挙げる', () => {
+    const body = section(patents, '距離を保つ設計境界（非目標）');
+    const items = body.split('\n').filter((l) => /^\d+\. /.test(l));
+    expect(items.map((l) => Number(/^(\d+)\./.exec(l)![1]))).toEqual(Array.from({ length: 14 }, (_, i) => i + 1));
+    for (const l of items) {
+      expect(l, l.slice(0, 30)).toMatch(/^\d+\. \*\*[^*]+\*\*: /);
+      // 項目 13 (パームリジェクション) は、特定の特許番号ではなく、特許に近い領域を自作しない、という方針
+      if (!l.startsWith('13. ')) expect(l, l.slice(0, 30)).toMatch(/`[A-Z]{0,2}\d[\dA-Z]*`|特許第\d+号|`特開|WO\d+/); // 対象の特許番号
+    }
+    expect(body).toContain('事前に該当特許の独立請求項と再対比すること');
+  });
+
+  it('HANDOFF の冒頭 (SPEC.md を読む指示の近く) に、設計境界を先に確認する 1 行と、実在するファイルへのリンクがある', () => {
+    const head = handoff.split('\n').slice(0, 8).join('\n');
+    expect(head).toContain('SPEC.md');
+    expect(head).toContain('**新機能を追加・変更する際は [`docs/PATENTS.md`](./PATENTS.md) の設計境界を先に確認すること。**');
+    expect(readFileSync(new URL('../../../docs/PATENTS.md', import.meta.url), 'utf-8').length).toBeGreaterThan(1000);
+  });
+
+  // 日付の書き分け: SPEC §3.3 と PATENTS.md で、同じ事実を同じ語で書く (どちらかだけを直して食い違うのを防ぐ)
+  const facts: { patent: string; tokens: string[] }[] = [
+    { patent: 'US6208355B1', tokens: ['2018年4月', 'EP1612735B1', 'JP4312295B2', '2019年'] },
+    { patent: 'US5673371', tokens: ['2005年', 'EP0605048B1', 'DE/FR/GB/IT/NL', '1999年', '2013年12月', 'JP3333297B2', '年金'] },
+    { patent: 'US5155805', tokens: ['2009年10月13日', '2010年5月', '全世界クリアランス'] },
+    { patent: 'US7564459B2', tokens: ['2026年3月25日', '見送り確定', '後発特許の再調査'] },
+  ];
+  const spec33 = (() => {
+    const i = spec.indexOf('### 3.3 組み込み特許切れ技術一覧');
+    return spec.slice(i, spec.indexOf('### 3.3.1', i));
+  })();
+  const datesSection = section(patents, 'SPEC.md 特許切れ日付の書き分け');
+
+  for (const f of facts) {
+    it(`${f.patent}: SPEC §3.3 と PATENTS.md の日付・対応特許・消滅の経緯が一致している`, () => {
+      const inPatents = datesSection.split('\n').find((l) => l.includes(`**${f.patent}**`))!;
+      expect(inPatents, 'PATENTS.md の該当行').toBeDefined();
+      const inSpec = spec33.split('\n').find((l) => l.includes(`\`${f.patent}\``))!;
+      expect(inSpec, 'SPEC §3.3 の該当行').toBeDefined();
+      for (const t of f.tokens) {
+        expect(inPatents, `PATENTS.md: ${t}`).toContain(t);
+        expect(inSpec, `SPEC: ${t}`).toContain(t); // 同じ語が SPEC にもある
+      }
+    });
+  }
+
+  it('SPEC §3.3 に、旧い書き方 (「2005年11月」「2010年5月 期間満了失効」「すべての国で…」など、国別を区別しない断定) を残していない。PATENTS.md への案内がある', () => {
+    expect(spec33).not.toContain('2005年11月');
+    expect(spec33).not.toContain('**2010年5月 期間満了失効**');
+    expect(spec33).not.toContain('**2018年4月 期間満了失効**');
+    expect(spec33).not.toContain('**2026年3月25日 期間満了失効**');
+    expect(spec33).toContain('[`docs/PATENTS.md`](./docs/PATENTS.md)');
+    expect(spec33).toContain('法的助言・非侵害保証ではない');
+  });
+
+  it('設計境界が述べるコード上の事実が、実装と一致している (項目 7: 筆圧の変動判定と線幅クランプ)', () => {
+    expect(patents).toContain('`max - min >= 0.02`');
+    expect(patents).toContain('`[0.5, 50]`');
+    expect(MIN_WIDTH_PX).toBe(0.5);
+    expect(MAX_WIDTH_PX).toBe(50);
+    expect(read('packages/core/src/dynamics.ts')).toContain('count >= 2 && max - min >= 0.02;');
+  });
+
+  it('設計境界が述べるコード上の事実が、実装と一致している (項目 14: editLoupe は対象のサイズに連動しない)', () => {
+    // 倍率はキャンバスの zoom だけで決まる (引数は zoom 1 つ)。対象の大きさを受け取らない
+    expect(loupeMagnify.length).toBe(1);
+    // 窓の寸法は、画面幅の 42vw が上限
+    expect(read('apps/studio/src/styles.css')).toContain('--loupe: min(160px, 42vw);');
+    // 左右の隅は、操作点の反対側 + 中央のヒステリシス
+    const view = read('apps/studio/src/canvasView.ts');
+    expect(view).toContain('const LOUPE_SIDE_HYSTERESIS =');
+    expect(view).toContain("side = screenX < mid ? 'right' : 'left'");
+    // オン/オフの設定が分かれている (警告を受けたときに、この機能だけを無効にできる)
+    expect(read('apps/studio/src/prefs.ts')).toMatch(/editLoupe: boolean;/);
+    expect(read('apps/studio/src/prefs.ts')).toMatch(/editLoupe: true,/);
+    expect(patents).toContain('`editLoupe` のオン/オフ設定分離');
+  });
+
+  it('設計境界が述べる他の事実も、実装と一致している (項目 8: Undo は文字 × 案ごと / 項目 13: pointerType のみ / 項目 5: 太さ変更は幅への一律加算)', () => {
+    expect(read('packages/format/src/store.ts')).toContain('#hk(key: string, vid: number)'); // 履歴のキーは (文字, 案)
+    expect(read('apps/studio/src/canvasView.ts')).toContain("e.pointerType === 'touch'"); // ブラウザ標準の pointerType
+    expect(read('packages/core/src/weightMorph.ts')).toContain('weightDelta'); // 中心線幅への一律加算
   });
 });
