@@ -91,9 +91,9 @@
   - `icon.svg` / `icon-192.png` / `icon-512.png` (ロゴそのまま。角丸の透過 PNG。manifest の `purpose: any`)
   - `icon-maskable-512.png` (全面塗りの不透明 PNG。ロゴを中心の安全領域に 0.86 倍で収める。`purpose: maskable`。Android がアイコンを円・角丸などのマスクで切っても、ロゴが欠けない)
   - `apple-touch-icon.png` (180×180。全面塗りの不透明 PNG。iOS が自分で角丸にするので、透過だと黒く出る)
-  - `manifest.webmanifest` (`name` / `short_name` = Rhizochroma、`lang: ja`、`display: standalone`、`theme_color: #e6f2ff`、`background_color: #f6faff`、`start_url` / `scope` = `./`)
+  - `manifest.webmanifest` (`name` / `short_name` = Rhizochroma、`lang: ja`、`display: standalone`、`theme_color: #EAF5FF`、`background_color: #f6faff`、`start_url` / `scope` = `./`)
 - **サブパスで壊れない**: GitHub Pages は `/Rhizochroma/` のサブパス下で配信される。`index.html` のリンク (`./icon.svg` / `./apple-touch-icon.png` / `./manifest.webmanifest`)、manifest の `start_url` / `scope` / アイコンの `src` は**すべて相対パス**。Vite は相対の `<link href>` を書き換えずに残す (JS・CSS だけが `base` で `/Rhizochroma/assets/…` になる)。絶対パス (`/icon.svg`) は、サブパス下で 404 になるので使わない (`pwa.test.ts` が検査する)。
-- **`theme-color`**: `index.html` の `<meta name="theme-color">` を、これまでの `#EAF5FF` から manifest と同じ `#e6f2ff` に揃えた (ブラウザの上部バーの色。ほとんど見分けがつかない違い)。
+- **`theme-color`**: `index.html` の `<meta name="theme-color">` (もとは `#EAF5FF`) と manifest の `theme_color` は、**`#EAF5FF` に統一**している (アプリの基調色 `--surface-base: 234 245 255` と同じ。ブラウザの上部バーとアプリの面が、ずれて見えない)。経緯: PR #39 では、指定された manifest の `#e6f2ff` に meta を揃えたが、実測の色差 (ΔE00 = 1.41・青みの彩度 +23%・明度 −1.03) で印象が変わって見えたため、ユーザーの判断で、元の `#EAF5FF` に両方を統一した (`fix/theme-color-eaf5ff`)。`pwa.test.ts` が、meta・manifest・`--surface-base` の 3 つの一致を検査する。ページの背景のグラデーション (`styles.css` の `#e6f2ff`) は、別の意図の色で、変えていない。
 - **ファビコン**: これまでの仮の青い四角 (データ URI) をやめ、`icon.svg` に置き換えた。
 - **PNG の再生成**: ロゴを変えたら、`scripts/generate-icons.mjs` (実 Chromium でロゴを描画して、上の 4 つの PNG を書き出す) を再実行してコミットする。依存はリポジトリに入れない (手順はスクリプトの先頭と「実ブラウザでの検査」と同じ。`@sparticuz/chromium` + `puppeteer-core` を一時ディレクトリへ)。`pwa.test.ts` が、manifest の宣言と実際の PNG の寸法・透過の有無 (any = RGBA、maskable・apple-touch-icon = RGB) の一致を検査するので、再生成の忘れ・取り違えは CI で落ちる。
 - **README**: タイトルの上に、中央寄せでロゴを置いた (`apps/studio/public/icon.svg` を相対パスで参照。GitHub が描画する)。
