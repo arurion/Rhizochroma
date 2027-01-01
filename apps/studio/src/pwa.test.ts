@@ -75,8 +75,18 @@ describe('manifest.webmanifest', () => {
     expect(manifest.short_name).toBe('Rhizochroma');
     expect(manifest.lang).toBe('ja');
     expect(manifest.display).toBe('standalone');
-    expect(manifest.theme_color).toBe('#e6f2ff');
+    expect(manifest.theme_color).toBe('#EAF5FF');
     expect(manifest.background_color).toBe('#f6faff');
+  });
+
+  it('theme_color は、アプリの基調色 (styles.css の --surface-base) と同じ色。ブラウザの上部バーとアプリの面が、ずれて見えない', () => {
+    const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf-8');
+    const m = /--surface-base:\s*(\d+)\s+(\d+)\s+(\d+);/.exec(css);
+    expect(m, '--surface-base の定義').not.toBeNull();
+    const hex = '#' + [m![1], m![2], m![3]].map((v) => Number(v).toString(16).toUpperCase().padStart(2, '0')).join('');
+    expect(hex).toBe('#EAF5FF');
+    expect(manifest.theme_color.toUpperCase()).toBe(hex);
+    expect(attr(/<meta[^>]*name="theme-color"[^>]*>/, 'content')!.toUpperCase()).toBe(hex);
   });
 
   it('start_url と scope は相対パス (GitHub Pages の /Rhizochroma/ 下でも、そのページ自身を指す)', () => {
